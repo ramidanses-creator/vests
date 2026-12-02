@@ -79,8 +79,9 @@ export interface Totals {
   paid: number
 }
 
-export function computeTotals(doc: Pick<Doc, 'type' | 'items' | 'pricesIncludeVat' | 'vatRate' | 'discountPercent' | 'payments'>): Totals {
-  const paid = round2(doc.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0))
+export function computeTotals(doc: Pick<Doc, 'type' | 'items' | 'pricesIncludeVat' | 'vatRate' | 'discountPercent' | 'payments' | 'isRefund'>): Totals {
+  // A refund receipt is entered with positive amounts but counts as money going back out.
+  const paid = round2(doc.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) * (doc.isRefund ? -1 : 1))
   if (!DOC_META[doc.type].hasItems) {
     return { lines: paid, discount: 0, net: paid, vat: 0, total: paid, paid }
   }
@@ -122,7 +123,26 @@ export function needsAllocation(doc: Doc, bt: BusinessType, threshold: number): 
 }
 
 export function isOpen(doc: Doc): boolean {
-  return doc.status === 'issued' && DOC_META[doc.type].awaitsPayment && !doc.closed
+  return doc.status === 'issued' && DOC_META[doc.type].awaitsPayment && !doc.closed && !doc.cancelled
+}
+
+/** Document name with its role, e.g. "קבלה — החזר כספי". */
+export function docLabel(doc: Pick<Doc, 'type' | 'isRefund'>): string {
+  return DOC_META[doc.type].label + (doc.isRefund ? ' — החזר כספי' : '')
+}
+
+/** How much of `doc` has already been credited (credit invoices) or refunded (refund receipts). */
+export function creditedAgainst(docs: Doc[], doc: Doc): number {
+  return round2(
+    docs
+      .filter((d) => d.status === 'issued' && d.relatedDocId === doc.id && (d.type === 'credit_invoice' || d.isRefund))
+      .reduce((s, d) => s + Math.abs(computeTotals(d).total), 0),
+  )
+}
+
+/** What can still be credited / refunded on a document. */
+export function creditableLeft(docs: Doc[], doc: Doc): number {
+  return round2(Math.max(0, Math.abs(computeTotals(doc).total) - creditedAgainst(docs, doc)))
 }
 
 /** Income recognized by a document (before VAT for VAT-registered businesses). */
@@ -165,7 +185,7 @@ export const EXPENSE_CATEGORIES = [
 ]
 
 export function docTitle(doc: Doc): string {
-  const label = DOC_META[doc.type].label
+  const label = docLabel(doc)
   return doc.status === 'issued' ? `${label} ${doc.number}` : `${label} (טיוטה)`
 }
 
@@ -181,7 +201,8 @@ export function depositDocs(docs: Doc[], doc: Doc): Doc[] {
 
 export function depositStatus(docs: Doc[], doc: Doc) {
   const required = round2(doc.depositAmount ?? 0)
-  const paid = round2(depositDocs(docs, doc).reduce((s, d) => s + computeTotals(d).total, 0))
+  // A deposit that was credited or refunded no longer counts as paid.
+  const paid = round2(depositDocs(docs, doc).reduce((s, d) => s + computeTotals(d).total - creditedAgainst(docs, d), 0))
   return { required, paid, remaining: round2(Math.max(0, required - paid)) }
 }
 
@@ -195,8 +216,9 @@ export function depositDeductionLines(
   target: { pricesIncludeVat: boolean; vatRate: number },
   newId: () => string,
 ): LineItem[] {
-  return depositDocs(docs, source).map((d) => {
-    const total = computeTotals(d).total
+  return depositDocs(docs, source).flatMap((d) => {
+    const total = round2(computeTotals(d).total - creditedAgainst(docs, d))
+    if (total <= 0) return []
     const price = target.pricesIncludeVat || !target.vatRate ? total : round2(total / (1 + target.vatRate / 100))
     return { id: newId(), description: `בניכוי מקדמה ששולמה (${DOC_META[d.type].label} ${d.number})`, quantity: 1, unitPrice: -price }
   })

@@ -5,11 +5,11 @@ import { Card, Icon, TopBar } from '../components/ui'
 import { back, go, useRoute } from '../router'
 import { useStore } from '../store'
 import type { DocType } from '../types'
-import { DOC_META, computeTotals, depositDocType, depositStatus, docTitle, isOpen } from '../utils/docs'
+import { DOC_META, computeTotals, creditableLeft, depositDocType, depositStatus, docTitle, isOpen } from '../utils/docs'
 import { ils } from '../utils/format'
 
 export function DocumentView({ id }: { id?: string }) {
-  const { data, setDocClosed } = useStore()
+  const { data, setDocClosed, setDocCancelled } = useStore()
   const { query } = useRoute()
   const doc = data.docs.find((d) => d.id === id)
 
@@ -29,12 +29,13 @@ export function DocumentView({ id }: { id?: string }) {
   const children = data.docs.filter((d) => d.relatedDocId === doc.id)
   const exempt = business.type === 'exempt'
 
-  const message = `שלום ${doc.customer.name},\nמצורפת ${title} מאת ${business.name} על סך ${ils(t.total)}.\nתודה!`
+  const amountText = doc.isRefund ? `החזר של ${ils(Math.abs(t.total))}` : ils(t.total)
+  const message = `שלום ${doc.customer.name},\nמצורפת ${title} מאת ${business.name} על סך ${amountText}.\nתודה!`
 
   const followUps: { label: string; icon: string; tone: string; to: string }[] = []
   const from = (type: DocType, how = '') => `/new/${type}?from=${doc.id}${how ? `&how=${how}` : ''}`
   const deposit = doc.depositAmount && doc.status === 'issued' ? depositStatus(data.docs, doc) : null
-  if (deposit && deposit.remaining > 0) {
+  if (deposit && deposit.remaining > 0 && !doc.cancelled) {
     const dt = depositDocType(business.type)
     followUps.push({ label: `קיבלתי מקדמה — הפקת ${DOC_META[dt].label}`, icon: 'coins', tone: 'bg-lime', to: from(dt, 'deposit') })
   }
@@ -42,15 +43,24 @@ export function DocumentView({ id }: { id?: string }) {
     if (doc.type === 'deal_invoice' && !exempt) followUps.push({ label: 'קיבלתי תשלום — הפקת חשבונית מס/קבלה', icon: 'coins', tone: 'bg-lime', to: from('tax_invoice_receipt') })
     else followUps.push({ label: 'קיבלתי תשלום — הפקת קבלה', icon: 'coins', tone: 'bg-lime', to: from('receipt') })
   }
-  if (doc.type === 'quote') {
+  if (doc.type === 'quote' && !doc.cancelled) {
     if (exempt) followUps.push({ label: 'המרה לחשבון עסקה', icon: 'receipt', tone: 'bg-sky', to: from('deal_invoice') })
     else {
       followUps.push({ label: 'המרה לחשבונית מס', icon: 'receipt', tone: 'bg-sky', to: from('tax_invoice') })
       followUps.push({ label: 'המרה לחשבונית מס/קבלה', icon: 'receipt', tone: 'bg-lavender', to: from('tax_invoice_receipt') })
     }
   }
-  if ((doc.type === 'tax_invoice' || doc.type === 'tax_invoice_receipt') && !exempt)
-    followUps.push({ label: 'הפקת חשבונית זיכוי', icon: 'arrow-forward', tone: 'bg-peach', to: from('credit_invoice') })
+  // Credits and refunds: what's left to credit decides whether to offer them.
+  const left = doc.status === 'issued' ? creditableLeft(data.docs, doc) : 0
+  if ((doc.type === 'tax_invoice' || doc.type === 'tax_invoice_receipt') && !exempt && left > 0)
+    followUps.push({ label: doc.isDeposit ? 'זיכוי המקדמה — הפקת חשבונית זיכוי' : 'הפקת חשבונית זיכוי', icon: 'arrow-forward', tone: 'bg-peach', to: from('credit_invoice') })
+  if (doc.type === 'receipt' && !doc.isRefund && left > 0)
+    followUps.push({
+      label: doc.isDeposit ? 'החזר המקדמה ללקוח — הפקת קבלת החזר' : 'החזר כספי / זיכוי ללקוח — הפקת קבלת החזר',
+      icon: 'arrow-forward',
+      tone: 'bg-peach',
+      to: from('receipt', 'refund'),
+    })
   followUps.push({ label: 'שכפול למסמך חדש', icon: 'copy', tone: 'bg-mist', to: from(doc.type, 'duplicate') })
 
   return (
@@ -64,7 +74,7 @@ export function DocumentView({ id }: { id?: string }) {
           </span>
           <div>
             <p className="font-bold">{DOC_META[doc.type].label} הופקה בהצלחה</p>
-            <p className="text-sm">מספר {doc.number} · {ils(t.total)}</p>
+            <p className="text-sm">מספר {doc.number} · {amountText}</p>
           </div>
         </div>
       )}
@@ -95,7 +105,28 @@ export function DocumentView({ id }: { id?: string }) {
             </div>
           </Card>
         )}
-        {DOC_META[doc.type].awaitsPayment && doc.status === 'issued' && (
+        {(doc.type === 'deal_invoice' || doc.type === 'quote') && doc.status === 'issued' && (
+          <Card className="flex items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold">{doc.cancelled ? `בוטל${doc.cancelledAt ? ` ב־${new Date(doc.cancelledAt).toLocaleDateString('he-IL')}` : ''}` : 'ביטול / זיכוי'}</p>
+              <p className="text-sm text-ink-soft">
+                {doc.cancelled
+                  ? 'המסמך מסומן כמבוטל ולא נספר בחיובים הפתוחים.'
+                  : `${DOC_META[doc.type].label} אינו מסמך מס, ולכן אפשר לבטל אותו בלי חשבונית זיכוי.`}
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                const msg = doc.cancelled ? 'להחזיר את המסמך למצב פעיל?' : `לבטל את ${title}? הוא יסומן כמבוטל, ואם צריך — אפשר להפיק מסמך חדש.`
+                if (confirm(msg)) setDocCancelled(doc.id, !doc.cancelled)
+              }}
+              className={`shrink-0 rounded-xl px-3 py-2 text-sm font-medium ${doc.cancelled ? 'bg-mist' : 'bg-peach text-orange'}`}
+            >
+              {doc.cancelled ? 'ביטול הביטול' : 'ביטול המסמך'}
+            </button>
+          </Card>
+        )}
+        {DOC_META[doc.type].awaitsPayment && doc.status === 'issued' && !doc.cancelled && (
           <Card className="flex items-center justify-between">
             <div>
               <p className="font-semibold">{doc.closed ? 'שולם / סגור' : 'ממתין לתשלום'}</p>

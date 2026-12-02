@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Doc } from '../types'
-import { computeTotals, withoutVatIfExempt, depositDeductionLines, dueRecurringExpenses, expenseCategories, depositStatus, incomeOf, isOpen, needsAllocation, nextDocNumber } from './docs'
+import { computeTotals, creditableLeft, withoutVatIfExempt, depositDeductionLines, dueRecurringExpenses, expenseCategories, depositStatus, incomeOf, isOpen, needsAllocation, nextDocNumber } from './docs'
 
 function makeDoc(over: Partial<Doc> = {}): Doc {
   return {
@@ -161,5 +161,31 @@ describe('exempt business', () => {
   it('leaves VAT alone for a VAT-registered business', () => {
     const d = makeDoc({ pricesIncludeVat: false })
     expect(withoutVatIfExempt(d, 'licensed')).toBe(d)
+  })
+})
+
+describe('credits and refunds', () => {
+  const pay = (amount: number) => [{ id: 'p', method: 'cash' as const, amount, date: '', reference: '', installments: 1 }]
+  const receipt = makeDoc({ id: 'r1', type: 'receipt', number: 1, vatRate: 0, payments: pay(1000) })
+  const refund = makeDoc({ id: 'r2', type: 'receipt', number: 2, vatRate: 0, isRefund: true, relatedDocId: 'r1', payments: pay(300) })
+
+  it('counts a refund receipt as money going out', () => {
+    expect(computeTotals(refund)).toMatchObject({ total: -300, paid: -300 })
+    expect(incomeOf(refund, 'exempt')).toBe(-300)
+  })
+  it('tracks how much of a receipt is left to refund', () => {
+    expect(creditableLeft([receipt, refund], receipt)).toBe(700)
+  })
+  it('a refunded deposit no longer counts as paid, nor is it deducted on the final bill', () => {
+    const quote = makeDoc({ id: 'q', type: 'quote', depositAmount: 1000 })
+    const deposit = { ...receipt, isDeposit: true, relatedDocId: 'q' }
+    expect(depositStatus([quote, deposit, refund], quote)).toMatchObject({ paid: 700, remaining: 300 })
+    expect(depositDeductionLines([quote, deposit, refund], quote, { pricesIncludeVat: true, vatRate: 0 }, () => 'n')[0].unitPrice).toBe(-700)
+    const fullRefund = { ...refund, payments: pay(1000) }
+    expect(depositDeductionLines([quote, deposit, fullRefund], quote, { pricesIncludeVat: true, vatRate: 0 }, () => 'n')).toEqual([])
+  })
+  it('a cancelled deal invoice is no longer open', () => {
+    expect(isOpen(makeDoc({ type: 'deal_invoice' }))).toBe(true)
+    expect(isOpen(makeDoc({ type: 'deal_invoice', cancelled: true }))).toBe(false)
   })
 })

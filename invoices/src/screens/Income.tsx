@@ -63,7 +63,8 @@ function Receipts() {
     const out: ReceiptRow[] = []
     for (const d of data.docs) {
       if (d.status !== 'issued' || !DOC_META[d.type].hasPayments) continue
-      for (const p of d.payments) out.push({ key: d.id + p.id, doc: d, date: p.date || d.date, method: p.method, amount: p.amount, reference: p.reference, installments: p.installments })
+      for (const p of d.payments)
+        out.push({ key: d.id + p.id, doc: d, date: p.date || d.date, method: p.method, amount: d.isRefund ? -p.amount : p.amount, reference: p.reference, installments: p.installments })
     }
     return out.sort((a, b) => b.date.localeCompare(a.date))
   }, [data.docs])
@@ -132,7 +133,7 @@ function Receipts() {
                   </span>
                 </span>
                 <span className="shrink-0 text-left">
-                  <span className="block font-semibold">{ils(r.amount)}</span>
+                  <span className={`block font-semibold ${r.amount < 0 ? 'text-orange' : ''}`}>{r.amount < 0 ? `החזר ${ils(-r.amount)}` : ils(r.amount)}</span>
                   <span className="block text-xs text-ink-soft">
                     {DOC_META[r.doc.type].label} {r.doc.number}
                   </span>
