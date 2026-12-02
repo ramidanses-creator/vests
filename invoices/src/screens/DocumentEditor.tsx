@@ -59,7 +59,37 @@ function buildInitial(props: Props, docs: Doc[], data: ReturnType<typeof useStor
     }
     const ft = computeTotals(from)
     if (how === 'duplicate') {
-      doc = { ...structuredClone(from), id: uid(), status: 'draft', number: undefined, issuedAt: undefined, date: todayISO(), payments: [], relatedDocId: undefined, closed: false, allocationNumber: '', createdAt: new Date().toISOString() }
+      doc = {
+        ...structuredClone(from),
+        id: uid(),
+        status: 'draft',
+        number: undefined,
+        issuedAt: undefined,
+        date: todayISO(),
+        payments: [],
+        relatedDocId: undefined,
+        isRefund: undefined,
+        isDeposit: undefined,
+        cancelled: undefined,
+        cancelledAt: undefined,
+        closed: false,
+        allocationNumber: '',
+        createdAt: new Date().toISOString(),
+      }
+    } else if (how === 'credit') {
+      // Credit on a deal invoice: the original stays as it is; this one, linked to it, counts against it.
+      // After an earlier partial credit, a single line for what's left.
+      const left = creditableLeft(docs, from)
+      const full = Math.abs(left - ft.total) < 0.01
+      doc = {
+        ...doc,
+        ...base,
+        isRefund: true,
+        description: `זיכוי עבור ${docTitle(from)}`,
+        items: full ? from.items.map((i) => ({ ...i, id: uid() })) : [{ id: uid(), description: `זיכוי עבור ${docTitle(from)}`, quantity: 1, unitPrice: left }],
+        pricesIncludeVat: full ? from.pricesIncludeVat : true,
+        discountPercent: full ? from.discountPercent : 0,
+      }
     } else if (how === 'refund') {
       // Money returned to the customer: a receipt marked as a refund, for what's left to refund.
       const method = from.payments[0]?.method ?? 'cash'
@@ -409,13 +439,13 @@ export function DocumentEditor(props: Props) {
       </div>
 
       <div className="no-print fixed inset-x-0 bottom-0 z-30 mx-auto max-w-lg rounded-t-3xl bg-white px-4 pb-[max(env(safe-area-inset-bottom),16px)] pt-4 shadow-[0_-8px_30px_rgba(15,27,61,0.12)]">
-        <TotalsLines totals={effectiveTotals} chargesVat={chargesVat && meta.hasItems} vatRate={doc.vatRate} hasPayments={meta.hasPayments && meta.hasItems} refund={doc.isRefund} />
+        <TotalsLines totals={effectiveTotals} chargesVat={chargesVat && meta.hasItems} vatRate={doc.vatRate} hasPayments={meta.hasPayments && meta.hasItems} refund={doc.isRefund ? (doc.type === 'receipt' ? 'סה״כ להחזר ללקוח' : 'סה״כ זיכוי') : undefined} />
         <div className="mt-3 flex gap-2">
           <Button variant="secondary" onClick={handleSaveDraft} className="flex-1">
             שמירת טיוטה
           </Button>
           <Button onClick={handleIssueClick} className="flex-[1.6] !bg-plum">
-            הפקת {doc.isRefund ? 'קבלת החזר' : meta.label}
+            הפקת {doc.isRefund ? (doc.type === 'receipt' ? 'קבלת החזר' : 'זיכוי') : meta.label}
           </Button>
         </div>
       </div>
@@ -424,7 +454,7 @@ export function DocumentEditor(props: Props) {
         <div className="space-y-4">
           <div className="rounded-2xl bg-lavender p-4">
             <p className="text-ink-soft">{doc.customer.name}</p>
-            <p className="mt-1 text-3xl font-semibold">{doc.isRefund ? `החזר של ${ils(Math.abs(totals.total))}` : ils(totals.total)}</p>
+            <p className="mt-1 text-3xl font-semibold">{doc.isRefund ? `${doc.type === 'receipt' ? 'החזר' : 'זיכוי'} של ${ils(Math.abs(totals.total))}` : ils(totals.total)}</p>
           </div>
           {allocationNeeded && !doc.allocationNumber.trim() && (
             <p className="rounded-xl bg-peach p-3 text-sm text-orange">
@@ -525,7 +555,8 @@ export function TotalsLines({
   chargesVat: boolean
   vatRate: number
   hasPayments: boolean
-  refund?: boolean
+  /** Label for the total of a refund / credit document. */
+  refund?: string
 }) {
   return (
     <div className="space-y-1 text-sm">
@@ -548,7 +579,7 @@ export function TotalsLines({
         </>
       )}
       <div className="flex items-baseline justify-between text-ink">
-        <span className="text-base font-semibold">{refund ? 'סה״כ להחזר ללקוח' : 'סה״כ לתשלום'}</span>
+        <span className="text-base font-semibold">{refund ?? 'סה״כ לתשלום'}</span>
         <span className={`text-2xl font-bold ${refund ? 'text-orange' : ''}`}>{ils(Math.abs(totals.total))}</span>
       </div>
       {hasPayments && Math.abs(totals.paid - totals.total) > 0.01 && (

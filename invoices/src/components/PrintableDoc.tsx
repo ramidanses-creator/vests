@@ -4,7 +4,9 @@ import { fmt, fmtDate, ils } from '../utils/format'
 
 export function PrintableDoc({ doc, business, relatedTitle, flat = false }: { doc: Doc; business: Business; relatedTitle?: string; flat?: boolean }) {
   const meta = DOC_META[doc.type]
-  const t = computeTotals(doc)
+  // A credit / refund document shows its amounts as positive, under a credit heading.
+  const raw = computeTotals(doc)
+  const t = doc.isRefund ? { ...raw, lines: Math.abs(raw.lines), discount: Math.abs(raw.discount), net: Math.abs(raw.net), vat: Math.abs(raw.vat), total: Math.abs(raw.total), paid: Math.abs(raw.paid) } : raw
   const vat = docChargesVat(doc.type, business.type) && meta.hasItems
   const draft = doc.status === 'draft'
 
@@ -102,7 +104,7 @@ export function PrintableDoc({ doc, business, relatedTitle, flat = false }: { do
           {vat && <Row label="סה״כ לפני מע״מ" value={ils(t.net)} />}
           {vat && <Row label={`מע״מ ${doc.vatRate}%`} value={ils(t.vat)} />}
           <div className="flex justify-between gap-4 whitespace-nowrap border-t-2 border-ink pt-2 text-base font-bold">
-            <span>{doc.type === 'credit_invoice' ? 'סה״כ זיכוי' : 'סה״כ'}</span>
+            <span>{doc.type === 'credit_invoice' || doc.isRefund ? 'סה״כ זיכוי' : 'סה״כ'}</span>
             <span>{ils(t.total)}</span>
           </div>
           {!!doc.depositAmount && (
@@ -144,7 +146,7 @@ export function PrintableDoc({ doc, business, relatedTitle, flat = false }: { do
           </table>
           <div className="mr-auto mt-2 flex w-full max-w-80 justify-between gap-4 whitespace-nowrap border-t-2 border-ink pt-2 text-base font-bold">
             <span>{doc.isRefund ? 'סה״כ הוחזר ללקוח' : 'סה״כ שולם'}</span>
-            <span>{ils(Math.abs(t.paid))}</span>
+            <span>{ils(t.paid)}</span>
           </div>
         </section>
       )}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Doc } from '../types'
-import { computeTotals, creditableLeft, withoutVatIfExempt, depositDeductionLines, dueRecurringExpenses, expenseCategories, depositStatus, incomeOf, isOpen, needsAllocation, nextDocNumber } from './docs'
+import { computeTotals, creditableLeft, docLabel, openAmount, withoutVatIfExempt, depositDeductionLines, dueRecurringExpenses, expenseCategories, depositStatus, incomeOf, isOpen, needsAllocation, nextDocNumber } from './docs'
 
 function makeDoc(over: Partial<Doc> = {}): Doc {
   return {
@@ -187,5 +187,24 @@ describe('credits and refunds', () => {
   it('a cancelled deal invoice is no longer open', () => {
     expect(isOpen(makeDoc({ type: 'deal_invoice' }))).toBe(true)
     expect(isOpen(makeDoc({ type: 'deal_invoice', cancelled: true }))).toBe(false)
+  })
+})
+
+describe('crediting a deal invoice', () => {
+  const deal = makeDoc({ id: 'd1', type: 'deal_invoice', vatRate: 0, items: [{ id: 'i', description: 'x', quantity: 1, unitPrice: 5000 }] })
+  const credit = (amount: number) =>
+    makeDoc({ id: 'c' + amount, type: 'deal_invoice', number: 2, vatRate: 0, isRefund: true, relatedDocId: 'd1', items: [{ id: 'i', description: 'זיכוי', quantity: 1, unitPrice: amount }] })
+
+  it('is its own document that counts against the original', () => {
+    expect(docLabel(credit(1000))).toBe('חשבון עסקה — זיכוי')
+    expect(computeTotals(credit(1000)).total).toBe(-1000)
+  })
+  it('lowers what is still owed, and a full credit leaves nothing', () => {
+    expect(openAmount([deal, credit(1000)], deal)).toBe(4000)
+    expect(creditableLeft([deal, credit(1000)], deal)).toBe(4000)
+    expect(openAmount([deal, credit(5000)], deal)).toBe(0)
+  })
+  it('the credit itself is never an open charge', () => {
+    expect(isOpen(credit(1000))).toBe(false)
   })
 })

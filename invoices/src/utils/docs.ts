@@ -80,8 +80,15 @@ export interface Totals {
 }
 
 export function computeTotals(doc: Pick<Doc, 'type' | 'items' | 'pricesIncludeVat' | 'vatRate' | 'discountPercent' | 'payments' | 'isRefund'>): Totals {
-  // A refund receipt is entered with positive amounts but counts as money going back out.
-  const paid = round2(doc.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0) * (doc.isRefund ? -1 : 1))
+  const t = rawTotals(doc)
+  if (!doc.isRefund) return t
+  // A refund receipt or a deal-invoice credit is entered with positive amounts but counts against the business.
+  const neg = (n: number) => (n ? -n : 0)
+  return { lines: neg(t.lines), discount: neg(t.discount), net: neg(t.net), vat: neg(t.vat), total: neg(t.total), paid: neg(t.paid) }
+}
+
+function rawTotals(doc: Pick<Doc, 'type' | 'items' | 'pricesIncludeVat' | 'vatRate' | 'discountPercent' | 'payments'>): Totals {
+  const paid = round2(doc.payments.reduce((s, p) => s + (Number(p.amount) || 0), 0))
   if (!DOC_META[doc.type].hasItems) {
     return { lines: paid, discount: 0, net: paid, vat: 0, total: paid, paid }
   }
@@ -123,12 +130,21 @@ export function needsAllocation(doc: Doc, bt: BusinessType, threshold: number): 
 }
 
 export function isOpen(doc: Doc): boolean {
-  return doc.status === 'issued' && DOC_META[doc.type].awaitsPayment && !doc.closed && !doc.cancelled
+  return doc.status === 'issued' && DOC_META[doc.type].awaitsPayment && !doc.closed && !doc.cancelled && !doc.isRefund
 }
 
 /** Document name with its role, e.g. "קבלה — החזר כספי". */
 export function docLabel(doc: Pick<Doc, 'type' | 'isRefund'>): string {
-  return DOC_META[doc.type].label + (doc.isRefund ? ' — החזר כספי' : '')
+  if (!doc.isRefund) return DOC_META[doc.type].label
+  return DOC_META[doc.type].label + (doc.type === 'receipt' ? ' — החזר כספי' : ' — זיכוי')
+}
+
+/** What is still owed on an invoice awaiting payment, after payments and credits against it. */
+export function openAmount(docs: Doc[], doc: Doc): number {
+  const covered = docs
+    .filter((d) => d.status === 'issued' && d.relatedDocId === doc.id)
+    .reduce((s, d) => s + Math.abs(computeTotals(d).total), 0)
+  return round2(Math.max(0, computeTotals(doc).total - covered))
 }
 
 /** How much of `doc` has already been credited (credit invoices) or refunded (refund receipts). */
