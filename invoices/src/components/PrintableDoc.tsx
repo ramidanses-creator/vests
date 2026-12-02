@@ -1,5 +1,5 @@
 import type { Business, Doc } from '../types'
-import { BUSINESS_TYPE_LABELS, DOC_META, computeTotals, docChargesVat, paymentLabel } from '../utils/docs'
+import { BUSINESS_TYPE_LABELS, DOC_META, computeTotals, docChargesVat, docLabel, paymentLabel } from '../utils/docs'
 import { fmt, fmtDate, ils } from '../utils/format'
 
 export function PrintableDoc({ doc, business, relatedTitle, flat = false }: { doc: Doc; business: Business; relatedTitle?: string; flat?: boolean }) {
@@ -14,8 +14,10 @@ export function PrintableDoc({ doc, business, relatedTitle, flat = false }: { do
         flat ? 'w-[794px] p-12' : 'max-w-[800px] rounded-3xl p-6 shadow-sm sm:p-10'
       }`}
     >
-      {draft && (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center text-7xl font-black text-ink/5 -rotate-12">טיוטה</div>
+      {(draft || doc.cancelled) && (
+        <div className={`pointer-events-none absolute inset-0 grid place-items-center text-7xl font-black -rotate-12 ${doc.cancelled ? 'text-orange/15' : 'text-ink/5'}`}>
+          {doc.cancelled ? 'בוטל' : 'טיוטה'}
+        </div>
       )}
       <header className="flex items-start justify-between gap-4 border-b-2 border-ink pb-5">
         <div className="flex items-start gap-3">
@@ -32,9 +34,9 @@ export function PrintableDoc({ doc, business, relatedTitle, flat = false }: { do
           </div>
         </div>
         <div className="shrink-0 text-left">
-          <p className="text-lg font-bold">{meta.label}</p>
+          <p className="text-lg font-bold">{docLabel(doc)}</p>
           <p className="text-2xl font-bold">{draft ? '—' : `מס׳ ${doc.number}`}</p>
-          <p className="mt-1 inline-block rounded-md bg-mist px-2 text-xs">{draft ? 'טיוטה — לא בתוקף' : 'מקור'}</p>
+          <p className="mt-1 inline-block rounded-md bg-mist px-2 text-xs">{draft ? 'טיוטה — לא בתוקף' : doc.cancelled ? 'מבוטל' : 'מקור'}</p>
         </div>
       </header>
 
@@ -117,7 +119,7 @@ export function PrintableDoc({ doc, business, relatedTitle, flat = false }: { do
 
       {meta.hasPayments && doc.payments.length > 0 && (
         <section className="mt-6">
-          <h3 className="mb-2 font-bold">פירוט תקבולים</h3>
+          <h3 className="mb-2 font-bold">{doc.isRefund ? 'פירוט ההחזר ללקוח' : 'פירוט תקבולים'}</h3>
           <table className="w-full border-collapse">
             <thead>
               <tr className="border-b border-line text-ink-soft">
@@ -141,8 +143,8 @@ export function PrintableDoc({ doc, business, relatedTitle, flat = false }: { do
             </tbody>
           </table>
           <div className="mr-auto mt-2 flex w-full max-w-80 justify-between gap-4 whitespace-nowrap border-t-2 border-ink pt-2 text-base font-bold">
-            <span>סה״כ שולם</span>
-            <span>{ils(t.paid)}</span>
+            <span>{doc.isRefund ? 'סה״כ הוחזר ללקוח' : 'סה״כ שולם'}</span>
+            <span>{ils(Math.abs(t.paid))}</span>
           </div>
         </section>
       )}

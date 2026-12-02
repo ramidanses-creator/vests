@@ -96,6 +96,11 @@ export interface Doc {
   depositAmount?: number
   /** This document records a deposit paid against `relatedDocId`. */
   isDeposit?: boolean
+  /** A receipt recording money returned to the customer for `relatedDocId` (amounts count as negative). */
+  isRefund?: boolean
+  /** A deal invoice / quote the business cancelled (not a tax document, so it can be voided). */
+  cancelled?: boolean
+  cancelledAt?: string
   /** For documents that await payment (tax invoice / deal invoice): marked paid. */
   closed: boolean
   createdAt: string

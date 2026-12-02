@@ -63,6 +63,8 @@ interface Store {
   issueDoc: (d: Doc) => Doc
   deleteDraft: (id: string) => void
   setDocClosed: (id: string, closed: boolean) => void
+  /** Voids a deal invoice or quote (allowed: they aren't tax documents). */
+  setDocCancelled: (id: string, cancelled: boolean) => void
   upsertExpense: (e: Expense) => void
   deleteExpense: (id: string) => void
   /** Add or replace a record in one of the simple lists (items, suppliers, expense types…). */
@@ -185,6 +187,15 @@ export function StoreProvider({ user, children, loading }: { user: User; childre
       issueDoc,
       deleteDraft: (id) => setData((p) => ({ ...p, docs: p.docs.filter((d) => !(d.id === id && d.status === 'draft')) })),
       setDocClosed: (id, closed) => setData((p) => ({ ...p, docs: p.docs.map((d) => (d.id === id ? { ...d, closed } : d)) })),
+      setDocCancelled: (id, cancelled) =>
+        setData((p) => ({
+          ...p,
+          docs: p.docs.map((d) =>
+            d.id === id && (d.type === 'deal_invoice' || d.type === 'quote')
+              ? { ...d, cancelled, cancelledAt: cancelled ? new Date().toISOString() : undefined }
+              : d,
+          ),
+        })),
       upsertExpense: (e) =>
         setData((p) => {
           const name = e.supplier.trim()

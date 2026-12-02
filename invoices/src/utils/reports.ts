@@ -211,7 +211,11 @@ export function buildReport(kind: ReportKind, data: AppData, r: Range): Report {
         for (const p of d.payments) {
           const date = p.date || d.date
           if (inRange(date, r))
-            lines.push({ date, kind: 'תקבול', details: `${d.customer.name} · ${paymentLabel(p.method)}`, ref: `${DOC_META[d.type].label} ${d.number}`, inAmt: p.amount, outAmt: 0 })
+            lines.push(
+              d.isRefund
+                ? { date, kind: 'החזר ללקוח', details: `${d.customer.name} · ${paymentLabel(p.method)}`, ref: `${DOC_META[d.type].label} ${d.number}`, inAmt: 0, outAmt: p.amount }
+                : { date, kind: 'תקבול', details: `${d.customer.name} · ${paymentLabel(p.method)}`, ref: `${DOC_META[d.type].label} ${d.number}`, inAmt: p.amount, outAmt: 0 },
+            )
         }
       }
       for (const e of t.expenses) lines.push({ date: e.date, kind: 'תשלום', details: `${e.supplier || e.description || 'הוצאה'} · ${e.category}`, ref: '', inAmt: 0, outAmt: e.amount })
