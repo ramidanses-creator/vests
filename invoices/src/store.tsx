@@ -155,9 +155,10 @@ export function StoreProvider({ user, children, loading }: { user: User; childre
       if (draft.relatedDocId) {
         const related = docs.find((d) => d.id === draft.relatedDocId)
         if (related && DOC_META[related.type].awaitsPayment && !related.closed) {
+          // Payments and credits both cover it (a credit's total is negative, hence abs).
           const covered = docs
             .filter((d) => d.status === 'issued' && d.relatedDocId === related.id)
-            .reduce((s, d) => s + computeTotals(d).total, 0)
+            .reduce((s, d) => s + Math.abs(computeTotals(d).total), 0)
           if (covered >= computeTotals(related).total - 0.01) {
             docs = docs.map((d) => (d.id === related.id ? { ...d, closed: true } : d))
           }

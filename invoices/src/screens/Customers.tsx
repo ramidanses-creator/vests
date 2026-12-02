@@ -4,7 +4,7 @@ import { Button, Card, EmptyState, Field, Icon, Sheet, TopBar, inputCls } from '
 import { back, go, replace } from '../router'
 import { useStore } from '../store'
 import type { Customer } from '../types'
-import { computeTotals, isOpen, receivedOf } from '../utils/docs'
+import { isOpen, openAmount, receivedOf } from '../utils/docs'
 import { ils, initials, uid, waPhone } from '../utils/format'
 
 function blankCustomer(): Customer {
@@ -69,7 +69,7 @@ export function Customers({ autoAdd }: { autoAdd: boolean }) {
       .filter((c) => !query || c.name.includes(query) || c.phone.includes(query) || c.taxId.includes(query))
       .map((c) => {
         const docs = data.docs.filter((d) => d.customerId === c.id)
-        const open = docs.filter(isOpen).reduce((s, d) => s + computeTotals(d).total, 0)
+        const open = docs.filter(isOpen).reduce((s, d) => s + openAmount(data.docs, d), 0)
         return { c, count: docs.filter((d) => d.status === 'issued').length, open }
       })
       .sort((a, b) => a.c.name.localeCompare(b.c.name, 'he'))
@@ -128,7 +128,7 @@ export function CustomerPage({ id, onNewDoc }: { id?: string; onNewDoc: () => vo
     )
   }
   const docs = data.docs.filter((d) => d.customerId === c.id).sort((a, b) => b.date.localeCompare(a.date))
-  const open = docs.filter(isOpen).reduce((s, d) => s + computeTotals(d).total, 0)
+  const open = docs.filter(isOpen).reduce((s, d) => s + openAmount(data.docs, d), 0)
   const received = docs.reduce((s, d) => s + receivedOf(d), 0)
 
   return (

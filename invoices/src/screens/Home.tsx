@@ -4,7 +4,7 @@ import { InstallCard } from '../install'
 import { ActionTile, Card, Icon, Segmented, Sheet } from '../components/ui'
 import { go } from '../router'
 import { useStore } from '../store'
-import { computeTotals, expenseNet, incomeOf, inRange, isApproved, isOpen, receivedOf } from '../utils/docs'
+import { expenseNet, incomeOf, inRange, isApproved, isOpen, openAmount, receivedOf } from '../utils/docs'
 import { greeting, ils, localISO, todayISO } from '../utils/format'
 
 type Period = 'week' | 'month' | 'year'
@@ -30,7 +30,7 @@ export function Home() {
     const open = docs.filter(isOpen)
     return {
       openCount: open.length,
-      openSum: open.reduce((s, d) => s + computeTotals(d).total, 0),
+      openSum: open.reduce((s, d) => s + openAmount(docs, d), 0),
       receivedMonth: docs.filter((d) => inRange(d.date, monthStart, today)).reduce((s, d) => s + receivedOf(d), 0),
       receiptsMonth: docs.filter((d) => d.status === 'issued' && inRange(d.date, monthStart, today) && receivedOf(d) > 0).length,
       drafts: docs.filter((d) => d.status === 'draft').length,
