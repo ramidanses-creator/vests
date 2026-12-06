@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { User } from 'firebase/auth'
-import { createArchive, deleteArchive, fileIdsOf, loadArchive, purgeExpiredArchives, useCloudSync, type ArchiveInfo, type SyncState } from './cloud'
+import { createArchive, deleteArchive, fileIdsOf, loadArchive, logSecurityEvent, purgeExpiredArchives, useCloudSync, type ArchiveInfo, type SyncState } from './cloud'
+import { takeFreshSignIn } from './session'
 import type { AppData, Business, Customer, Doc, Expense, ListKey } from './types'
 import { DOC_META, computeTotals, dueRecurringExpenses, nextDocNumber } from './utils/docs'
 import { todayISO, uid } from './utils/format'
@@ -94,8 +95,16 @@ export function StoreProvider({ user, children, loading }: { user: User; childre
     if (ready) purgeExpiredArchives(dataRef.current).catch(() => {})
   }, [ready])
 
+  // Log a real sign-in (not just reopening the app), noting wrong passwords tried before it.
+  useEffect(() => {
+    if (!ready) return
+    const failed = takeFreshSignIn()
+    if (failed !== null) void logSecurityEvent('signin', failed ? `אחרי ${failed} ניסיונות עם סיסמה שגויה במכשיר הזה` : undefined)
+  }, [ready])
+
   const resetAccount = useCallback(async () => {
     await createArchive(dataRef.current)
+    void logSecurityEvent('reset')
     keepFilesOnNextSave()
     setData(() => EMPTY)
   }, [keepFilesOnNextSave, setData])
@@ -107,6 +116,7 @@ export function StoreProvider({ user, children, loading }: { user: User; childre
       if (cur.business.name || cur.docs.length || cur.expenses.length) await createArchive(cur)
       keepFilesOnNextSave()
       setData(() => archived)
+      void logSecurityEvent('restore')
       await deleteArchive(info, fileIdsOf(archived)).catch(() => {})
     },
     [keepFilesOnNextSave, setData],

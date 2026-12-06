@@ -1,0 +1,62 @@
+rules_version = '2';
+
+// Security rules for the Firebase project shared by both apps in this repo
+// (the order tracker at the site root, and Pinkas under /invoices).
+//
+// These are NOT deployed automatically. Paste them in Firebase Console → Firestore Database
+// → Rules → Publish (see the security report). Deploy the app first, then the rules: older
+// cached copies of the tracker still try to use `login_attempts`.
+//
+// Principle: deny everything, then allow each signed-in user to read and write only
+// their own documents.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{userId} {
+      // Order tracker: one document per user with that user's data.
+      allow read, write: if isOwner(userId);
+
+      // Pinkas: one document per customer / document / expense / item / supplier.
+      match /pinkas/{entityId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      // Pinkas: receipt photos (base64), and 30-day reset archives.
+      match /pinkas_files/{fileId} {
+        allow read, write: if isOwner(userId);
+      }
+      match /pinkas_archive/{archiveId} {
+        allow read, write: if isOwner(userId);
+      }
+
+      // Pinkas security activity log: append-only, so entries can't be edited or erased —
+      // not even by someone who got into the account.
+      match /pinkas_log/{eventId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && request.resource.data.keys().hasOnly(['type', 'at', 'device', 'detail'])
+          && request.resource.data.type is string && request.resource.data.type.size() <= 40
+          && request.resource.data.at is int
+          && request.resource.data.device is string && request.resource.data.device.size() <= 100
+          && (!('detail' in request.resource.data) || (request.resource.data.detail is string && request.resource.data.detail.size() <= 200));
+        allow update, delete: if false;
+      }
+    }
+
+    // Old failed-login counter of the order tracker. It was writable without signing in
+    // (anyone could lock out any email, or reset the counter). No longer used — closed.
+    match /login_attempts/{key} {
+      allow read, write: if false;
+    }
+
+    // Anything else: denied (this is also Firestore's default).
+  }
+}

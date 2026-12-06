@@ -94,8 +94,19 @@ function formatMonth(month: string): string {
   return new Date(Number(year), Number(m) - 1, 1).toLocaleDateString('he-IL', { month: 'long', year: 'numeric' })
 }
 
+/**
+ * A text cell that starts with = + - @ (or a tab/CR) is run as a formula when the file is
+ * opened in Excel — so a customer named "=HYPERLINK(...)" could attack whoever opens the
+ * report. Such cells get a leading apostrophe; numbers are left as they are.
+ */
+function csvCell(c: string | number): string {
+  let v = String(c)
+  if (typeof c === 'string' && /^[=+\-@\t\r]/.test(v)) v = `'${v}`
+  return `"${v.replace(/"/g, '""')}"`
+}
+
 function downloadCsv(filename: string, rows: (string | number)[][]) {
-  const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n')
+  const csv = rows.map((row) => row.map(csvCell).join(',')).join('\n')
   const blob = new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')

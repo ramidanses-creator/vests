@@ -5,8 +5,13 @@ import {
   getDoc,
   getDocs,
   getDocsFromCache,
+  addDoc,
+  clearIndexedDbPersistence,
+  limit,
   onSnapshot,
+  orderBy,
   query,
+  terminate,
   where,
   type QuerySnapshot,
   setDoc,
@@ -370,4 +375,70 @@ export async function purgeExpiredArchives(current: AppData): Promise<void> {
     if (d) for (const f of fileIdsOf(d)) used.add(f)
   }
   for (const a of expired) await deleteArchive(a, used).catch(() => {})
+}
+
+
+// ---------- security activity log ----------
+// Sign-ins and sensitive actions, kept under the user's own data so they can spot access they
+// don't recognise. (Failed sign-ins happen before login and can't be written here; repeated
+// failures are noted on the next successful sign-in.)
+
+export type SecurityEventType =
+  | 'signin'
+  | 'signout'
+  | 'password_change'
+  | 'mfa_on'
+  | 'mfa_off'
+  | 'reset'
+  | 'restore'
+  | 'backup_import'
+  | 'backup_export'
+
+export interface SecurityEvent {
+  type: SecurityEventType
+  at: number
+  device: string
+  detail?: string
+}
+
+function deviceName(): string {
+  const ua = navigator.userAgent
+  const os = /iphone|ipad/i.test(ua) ? 'iPhone/iPad' : /android/i.test(ua) ? 'Android' : /windows/i.test(ua) ? 'Windows' : /mac os/i.test(ua) ? 'Mac' : /linux/i.test(ua) ? 'Linux' : 'מכשיר'
+  const browser = /edg\//i.test(ua) ? 'Edge' : /samsungbrowser/i.test(ua) ? 'Samsung' : /chrome|crios/i.test(ua) ? 'Chrome' : /firefox|fxios/i.test(ua) ? 'Firefox' : /safari/i.test(ua) ? 'Safari' : 'דפדפן'
+  return `${browser} · ${os}`
+}
+
+const logCol = (uid: string) => collection(db, 'users', uid, 'pinkas_log')
+
+/** Best-effort: a log write must never block or break the action itself. */
+export function logSecurityEvent(type: SecurityEventType, detail?: string): Promise<void> {
+  if (!currentUid) return Promise.resolve()
+  const event: SecurityEvent = { type, at: Date.now(), device: deviceName(), ...(detail ? { detail: detail.slice(0, 200) } : {}) }
+  return confirmed(addDoc(logCol(currentUid), event), 8000)
+    .then(() => undefined)
+    .catch(() => undefined)
+}
+
+export async function recentSecurityEvents(n = 20): Promise<SecurityEvent[]> {
+  const uid = requireUid()
+  const snap = await getDocs(query(logCol(uid), orderBy('at', 'desc'), limit(n)))
+  return snap.docs.map((d) => d.data() as SecurityEvent)
+}
+
+/**
+ * Removes this account's copy from the device (local data, receipt photos, the offline
+ * database cache). Everything stays in the cloud. Reload the page afterwards.
+ */
+export async function clearDeviceData(uid: string): Promise<void> {
+  try {
+    localStorage.removeItem(`pinkas:v1:${uid}`)
+  } catch {
+    // ignore
+  }
+  await new Promise<void>((resolve) => {
+    const req = indexedDB.deleteDatabase('pinkas-files')
+    req.onsuccess = req.onerror = req.onblocked = () => resolve()
+  })
+  await terminate(db).catch(() => {})
+  await clearIndexedDbPersistence(db).catch(() => {})
 }

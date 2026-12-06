@@ -1,7 +1,7 @@
 import { createUserWithEmailAndPassword, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth'
-import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { useState } from 'react'
-import { auth, db } from '../firebase'
+import { auth } from '../firebase'
+import { checkPassword } from '../utils/passwordPolicy'
 
 const MAX_ATTEMPTS = 4
 const LOCK_DURATION_MS = 30 * 60 * 1000
@@ -10,15 +10,17 @@ function translateError(code: string): string {
   switch (code) {
     case 'auth/invalid-email':
       return 'כתובת אימייל לא תקינה.'
+    // Same message for every wrong-login case, so the screen never reveals whether an email is registered.
     case 'auth/user-not-found':
     case 'auth/invalid-credential':
-      return 'אימייל או סיסמה שגויים.'
     case 'auth/wrong-password':
-      return 'סיסמה שגויה.'
+      return 'אימייל או סיסמה שגויים.'
     case 'auth/email-already-in-use':
-      return 'כבר קיים חשבון עם האימייל הזה — נסו להתחבר.'
+      return 'לא ניתן ליצור חשבון עם האימייל הזה. אם כבר יש לכם חשבון — נסו להתחבר.'
     case 'auth/weak-password':
-      return 'הסיסמה חייבת להכיל לפחות 6 תווים.'
+      return 'הסיסמה חלשה מדי.'
+    case 'auth/too-many-requests':
+      return 'יותר מדי ניסיונות. נסו שוב בעוד כמה דקות, או אפסו סיסמה.'
     default:
       return 'משהו השתבש, נסו שוב.'
   }
@@ -28,29 +30,54 @@ function emailKey(email: string): string {
   return email.trim().toLowerCase()
 }
 
+// Failed-login counting is kept on this device. It used to live in a Firestore collection
+// that anyone could write to without signing in — which let anyone lock out any email, or
+// reset the counter to bypass it. Firebase Auth also throttles guessing on its servers.
+interface Attempts {
+  failedCount: number
+  lockedUntil: number | null
+}
+const attemptsKey = (key: string) => `vests:login-attempts:${key}`
+
+function readAttempts(key: string): Attempts {
+  try {
+    const raw = localStorage.getItem(attemptsKey(key))
+    if (raw) return JSON.parse(raw) as Attempts
+  } catch {
+    // unreadable — start fresh
+  }
+  return { failedCount: 0, lockedUntil: null }
+}
+
+function writeAttempts(key: string, a: Attempts) {
+  try {
+    localStorage.setItem(attemptsKey(key), JSON.stringify(a))
+  } catch {
+    // storage blocked — Firebase's own throttling still applies
+  }
+}
+
 async function checkLock(key: string): Promise<number | null> {
-  const snap = await getDoc(doc(db, 'login_attempts', key))
-  if (!snap.exists()) return null
-  const lockedUntil = snap.data().lockedUntil as number | null | undefined
+  const { lockedUntil } = readAttempts(key)
   if (lockedUntil && lockedUntil > Date.now()) return lockedUntil
   return null
 }
 
 async function recordFailedAttempt(key: string): Promise<{ lockedUntil: number | null; attempts: number }> {
-  const ref = doc(db, 'login_attempts', key)
-  const snap = await getDoc(ref)
-  const current = snap.exists() ? ((snap.data().failedCount as number) ?? 0) : 0
-  const next = current + 1
+  const current = readAttempts(key)
+  // An expired lock starts a new round.
+  const base = current.lockedUntil && current.lockedUntil <= Date.now() ? 0 : current.failedCount
+  const next = base + 1
   const lockedUntil = next >= MAX_ATTEMPTS ? Date.now() + LOCK_DURATION_MS : null
-  await setDoc(ref, { failedCount: next, lockedUntil })
+  writeAttempts(key, { failedCount: next, lockedUntil })
   return { lockedUntil, attempts: next }
 }
 
 async function resetAttempts(key: string) {
   try {
-    await setDoc(doc(db, 'login_attempts', key), { failedCount: 0, lockedUntil: null })
+    localStorage.removeItem(attemptsKey(key))
   } catch {
-    // best-effort — not critical if this fails
+    // best-effort
   }
 }
 
@@ -73,12 +100,20 @@ export function AuthScreen() {
     setBusy(true)
     try {
       await sendPasswordResetEmail(auth, email)
+    } catch (err) {
+      const code = (err as { code?: string }).code ?? ''
+      // Only format and connection problems are shown; "no such user" looks like success, so the
+      // form can't be used to find out which emails have accounts.
+      if (code === 'auth/invalid-email' || code === 'auth/network-request-failed' || code === 'auth/too-many-requests') {
+        setError(translateError(code))
+        setBusy(false)
+        return
+      }
+    }
+    try {
       await resetAttempts(emailKey(email))
       setLockedUntil(null)
       setResetSent(true)
-    } catch (err) {
-      const code = (err as { code?: string }).code ?? ''
-      setError(translateError(code))
     } finally {
       setBusy(false)
     }
@@ -114,6 +149,11 @@ export function AuthScreen() {
           }
         }
       } else {
+        const check = checkPassword(password, email)
+        if (!check.ok) {
+          setError(`הסיסמה צריכה: ${check.problems.join(' · ')}`)
+          return
+        }
         await createUserWithEmailAndPassword(auth, email, password)
       }
     } catch (err) {
@@ -149,10 +189,14 @@ export function AuthScreen() {
             type="password"
             required
             minLength={6}
+            autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-slate-100 focus:border-teal-500 focus:outline-none"
           />
+          {mode === 'signup' && (
+            <span className="text-[11px] text-slate-500">לפחות 10 תווים, עם אותיות וספרות, ולא סיסמה נפוצה.</span>
+          )}
         </label>
 
         {lockedUntil && (
@@ -163,7 +207,7 @@ export function AuthScreen() {
         {!lockedUntil && error && <p className="text-xs text-rose-400">{error}</p>}
         {resetSent && (
           <p className="rounded-lg border border-emerald-800/50 bg-emerald-500/10 p-3 text-xs text-emerald-300">
-            נשלח מייל לאיפוס סיסמה. לאחר שתקבעו סיסמה חדשה, תוכלו להתחבר.
+            אם קיים חשבון עם האימייל הזה, נשלח אליו מייל לאיפוס סיסמה. לאחר שתקבעו סיסמה חדשה, תוכלו להתחבר.
           </p>
         )}
 

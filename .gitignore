@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Local secrets / environment files — never commit
+.env
+.env.*
+!.env.example

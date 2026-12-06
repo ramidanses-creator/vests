@@ -51,3 +51,13 @@ describe('reports', () => {
     expect(sequenceGaps([1, 2, 2, 5])).toEqual({ missing: [3, 4], duplicates: [2] })
   })
 })
+
+describe('CSV export', () => {
+  it('neutralises cells that Excel would run as formulas, but keeps numbers', async () => {
+    const { csvCell } = await import('./reports')
+    expect(csvCell('=HYPERLINK("http://evil","x")')).toBe(`"'=HYPERLINK(""http://evil"",""x"")"`)
+    expect(csvCell('+972501234567')).toBe(`"'+972501234567"`)
+    expect(csvCell('דנה לוי')).toBe('"דנה לוי"')
+    expect(csvCell(-120.5)).toBe('"-120.5"')
+  })
+})
