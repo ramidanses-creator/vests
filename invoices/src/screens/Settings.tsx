@@ -1,15 +1,16 @@
-import { signOut } from 'firebase/auth'
 import { useEffect, useRef, useState } from 'react'
-import type { SyncState } from '../cloud'
-import { auth } from '../firebase'
+import { logSecurityEvent, type SyncState } from '../cloud'
+import { secureSignOut } from '../session'
 import { Button, Card, Field, Icon, Logo, NumberInput, Radio, TopBar, inputCls } from '../components/ui'
 import { back, useRoute } from '../router'
 import { normalizeData, useStore } from '../store'
-import type { AppData, Business, BusinessType } from '../types'
+import type { Business, BusinessType } from '../types'
 import { BUSINESS_TYPE_LABELS, DOC_META, allowedDocTypes } from '../utils/docs'
 import { compressImage, readAsDataUrl } from '../utils/fileStore'
 import { downloadFile } from '../utils/pdf'
+import { MAX_BACKUP_BYTES, sanitizeBackup } from '../utils/validate'
 import { ResetCard, RestoreCard, backupFile } from './AccountReset'
+import { SecurityCard } from './SecurityCard'
 import { StorageCard } from './StorageCard'
 
 export function Settings({ onboarding = false }: { onboarding?: boolean }) {
@@ -44,22 +45,25 @@ export function Settings({ onboarding = false }: { onboarding?: boolean }) {
 
   function exportBackup() {
     downloadFile(backupFile(data))
+    void logSecurityEvent('backup_export')
   }
 
   function importBackup(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0]
     e.target.value = ''
     if (!f) return
+    if (f.size > MAX_BACKUP_BYTES) return alert('הקובץ גדול מדי לגיבוי של פנקס.')
     f.text()
       .then((t) => {
-        const parsed = JSON.parse(t) as AppData
-        if (!parsed.business || !Array.isArray(parsed.docs)) throw new Error('bad')
-        if (confirm(`לייבא ${parsed.docs.length} מסמכים? הנתונים הקיימים יוחלפו.`)) {
-          replaceAll(normalizeData(parsed))
-          setB({ ...b, ...parsed.business })
+        const parsed = sanitizeBackup(JSON.parse(t))
+        if (confirm(`לייבא ${parsed.docs?.length ?? 0} מסמכים? הנתונים הקיימים יוחלפו.`)) {
+          const next = normalizeData(parsed)
+          replaceAll(next)
+          setB(next.business)
+          void logSecurityEvent('backup_import', `${parsed.docs?.length ?? 0} מסמכים`)
         }
       })
-      .catch(() => alert('הקובץ אינו גיבוי תקין'))
+      .catch((err: unknown) => alert(err instanceof Error && /[\u0590-\u05FF]/.test(err.message) ? err.message : 'הקובץ אינו גיבוי תקין'))
   }
 
   const issuedTypes = new Set(data.docs.filter((d) => d.status === 'issued').map((d) => d.type))
@@ -75,7 +79,7 @@ export function Settings({ onboarding = false }: { onboarding?: boolean }) {
           <p className="mx-auto mt-3 max-w-xs text-lg text-ink">קבלות, חשבוניות והוצאות — מכל מקום. נתחיל בפרטי העסק שיופיעו על המסמכים.</p>
           <p className="mt-3 text-sm text-ink-soft">
             מחובר/ת כ־<span dir="ltr">{user.email}</span> ·{' '}
-            <button onClick={() => void signOut(auth)} className="font-medium text-indigo underline">
+            <button onClick={() => void secureSignOut(user.uid, sync)} className="font-medium text-indigo underline">
               התנתקות
             </button>
           </p>
@@ -218,7 +222,7 @@ export function Settings({ onboarding = false }: { onboarding?: boolean }) {
                   variant="danger"
                   className="w-full"
                   onClick={() => {
-                    if (confirm('להתנתק מהחשבון?')) void signOut(auth)
+                    void secureSignOut(user.uid, sync)
                   }}
                 >
                   התנתקות
@@ -239,6 +243,7 @@ export function Settings({ onboarding = false }: { onboarding?: boolean }) {
                   <input ref={importInput} type="file" accept="application/json" onChange={importBackup} className="hidden" />
                 </div>
               </Card>
+              <SecurityCard />
               <StorageCard />
               <ResetCard />
             </div>

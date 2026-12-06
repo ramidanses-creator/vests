@@ -1,10 +1,9 @@
-import { signOut } from 'firebase/auth'
 import { useEffect, useState } from 'react'
 import { NewDocSheet } from './components/NewDocSheet'
 import { Icon, Logo } from './components/ui'
-import { auth } from './firebase'
 import { InstallHelp, useInstall } from './install'
 import { go, replace, useRoute } from './router'
+import { secureSignOut } from './session'
 import { useStore } from './store'
 import { CustomerPage } from './screens/Customers'
 import { DocumentEditor } from './screens/DocumentEditor'
@@ -169,7 +168,7 @@ export default function App() {
 }
 
 function SideMenu({ onClose }: { onClose: () => void }) {
-  const { data, user } = useStore()
+  const { data, user, sync } = useStore()
   const { installed, install, help, closeHelp } = useInstall()
   const nav = (path: string) => {
     onClose()
@@ -215,7 +214,7 @@ function SideMenu({ onClose }: { onClose: () => void }) {
         <InstallHelp open={help} onClose={closeHelp} />
         <button
           onClick={() => {
-            if (confirm('להתנתק מהחשבון?')) void signOut(auth)
+            void secureSignOut(user.uid, sync)
           }}
           className="m-3 mb-[max(env(safe-area-inset-bottom),12px)] rounded-xl border border-line py-3 font-medium text-orange"
         >

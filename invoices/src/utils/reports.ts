@@ -283,9 +283,20 @@ function compactList(nums: number[]): string {
   return nums.length > 8 ? `${nums.slice(0, 8).join(', ')} ועוד ${nums.length - 8}` : nums.join(', ')
 }
 
+/**
+ * A text cell that starts with = + - @ (or a tab/CR) is run as a formula when the file is
+ * opened in Excel — so a customer named "=HYPERLINK(...)" could attack whoever opens the
+ * report. Such cells get a leading apostrophe; numbers are left as they are.
+ */
+export function csvCell(c: string | number): string {
+  let v = String(c)
+  if (typeof c === 'string' && /^[=+\-@\t\r]/.test(v)) v = `'${v}`
+  return `"${v.replace(/"/g, '""')}"`
+}
+
 export function reportToCsv(rep: Report): string {
   const lines: Cell[][] = [[rep.title], ...rep.summary.map((s): Cell[] => [s.label, s.value]), [], rep.columns, ...rep.rows]
-  return '﻿' + lines.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n')
+  return '﻿' + lines.map((r) => r.map(csvCell).join(',')).join('\r\n')
 }
 
 export const docTypeOrder: DocType[] = DOC_TYPE_ORDER
