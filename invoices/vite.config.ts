@@ -64,7 +64,9 @@ const FILES = ${JSON.stringify(files)}
 
 self.addEventListener('install', (event) => {
   // Download the whole app in the background; a file that fails doesn't block the rest.
-  event.waitUntil(caches.open(CACHE).then((c) => Promise.all(FILES.map((f) => c.add(f).catch(() => {})))).then(() => self.skipWaiting()))
+  // cache: 'reload' — straight from the server, never from the browser's own 10-minute HTTP cache,
+  // so a new version can't be stored with an old page.
+  event.waitUntil(caches.open(CACHE).then((c) => Promise.all(FILES.map((f) => c.add(new Request(f, { cache: 'reload' })).catch(() => {})))).then(() => self.skipWaiting()))
 })
 
 self.addEventListener('activate', (event) => {
@@ -83,7 +85,7 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.open(CACHE).then(async (c) => {
         const cached = await c.match('./', { ignoreVary: true, ignoreSearch: true })
-        const fresh = fetch(req).then((res) => { if (res.ok) c.put('./', res.clone()); return res }).catch(() => cached)
+        const fresh = fetch(req, { cache: 'no-store' }).then((res) => { if (res.ok) c.put('./', res.clone()); return res }).catch(() => cached)
         return cached || fresh
       }),
     )
@@ -102,5 +104,7 @@ self.addEventListener('fetch', (event) => {
 // https://vite.dev/config/
 export default defineConfig({
   base: './',
+  // Build time, shown under business details so it's clear which version a phone runs.
+  define: { __BUILD_TIME__: JSON.stringify(new Date().toISOString()) },
   plugins: [react(), tailwindcss(), securityMeta(), offlineApp()],
 })

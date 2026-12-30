@@ -5,6 +5,7 @@ import { InstallHelp, useInstall } from './install'
 import { go, replace, useRoute } from './router'
 import { secureSignOut } from './session'
 import { useStore } from './store'
+import { onUpdateReady } from './updates'
 import { Home } from './screens/Home'
 
 // Only the home screen is in the first download. Every other screen is its own file,
@@ -76,6 +77,8 @@ export default function App() {
   const { parts, query } = useRoute()
   const [newOpen, setNewOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [updateReady, setUpdateReady] = useState(false)
+  useEffect(() => onUpdateReady(() => setUpdateReady(true)), [])
   const [root = '', id] = parts
   const legacy = LEGACY[root]
   useEffect(() => {
@@ -213,6 +216,14 @@ export default function App() {
         </nav>
       )}
 
+      {updateReady && (
+        <div className="no-print fixed inset-x-3 top-[max(env(safe-area-inset-top),10px)] z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl bg-ink p-3 text-white shadow-lg">
+          <span className="flex-1 text-sm">גרסה חדשה של פנקס מוכנה. שמרו את מה שאתם עושים ורעננו.</span>
+          <button onClick={() => window.location.reload()} className="shrink-0 rounded-xl bg-lime px-3 py-2 text-sm font-semibold text-ink">
+            רענון
+          </button>
+        </div>
+      )}
       <NewDocSheet open={newOpen} onClose={() => setNewOpen(false)} customerId={root === 'customer' ? id : undefined} />
       {menuOpen && <SideMenu onClose={() => setMenuOpen(false)} />}
     </div>
