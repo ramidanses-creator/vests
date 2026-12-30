@@ -1,22 +1,57 @@
-import { useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useState } from 'react'
 import { NewDocSheet } from './components/NewDocSheet'
 import { Icon, Logo } from './components/ui'
 import { InstallHelp, useInstall } from './install'
 import { go, replace, useRoute } from './router'
 import { secureSignOut } from './session'
 import { useStore } from './store'
-import { CustomerPage } from './screens/Customers'
-import { DocumentEditor } from './screens/DocumentEditor'
-import { DocumentView } from './screens/DocumentView'
-import { Expenses } from './screens/Expenses'
 import { Home } from './screens/Home'
-import { Income } from './screens/Income'
-import { Ops } from './screens/Ops'
-import { ReportDetail } from './screens/Reports'
-import { Sales } from './screens/Sales'
-import { Settings } from './screens/Settings'
+
+// Only the home screen is in the first download. Every other screen is its own file,
+// fetched in the background right after the home screen is up (see preloadScreens).
+const screens = {
+  customers: () => import('./screens/Customers'),
+  editor: () => import('./screens/DocumentEditor'),
+  view: () => import('./screens/DocumentView'),
+  expenses: () => import('./screens/Expenses'),
+  income: () => import('./screens/Income'),
+  ops: () => import('./screens/Ops'),
+  reports: () => import('./screens/Reports'),
+  sales: () => import('./screens/Sales'),
+  settings: () => import('./screens/Settings'),
+}
+const CustomerPage = lazy(() => screens.customers().then((m) => ({ default: m.CustomerPage })))
+const DocumentEditor = lazy(() => screens.editor().then((m) => ({ default: m.DocumentEditor })))
+const DocumentView = lazy(() => screens.view().then((m) => ({ default: m.DocumentView })))
+const Expenses = lazy(() => screens.expenses().then((m) => ({ default: m.Expenses })))
+const Income = lazy(() => screens.income().then((m) => ({ default: m.Income })))
+const Ops = lazy(() => screens.ops().then((m) => ({ default: m.Ops })))
+const ReportDetail = lazy(() => screens.reports().then((m) => ({ default: m.ReportDetail })))
+const Sales = lazy(() => screens.sales().then((m) => ({ default: m.Sales })))
+const Settings = lazy(() => screens.settings().then((m) => ({ default: m.Settings })))
+
+let preloaded = false
+/** Fetches the other screens while the person looks at the home screen, so moving on is instant. */
+function preloadScreens() {
+  if (preloaded) return
+  preloaded = true
+  const run = () => Object.values(screens).forEach((load, i) => setTimeout(() => void load().catch(() => {}), i * 150))
+  const idle = (window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => void }).requestIdleCallback
+  if (idle) idle(run, { timeout: 1500 })
+  else setTimeout(run, 500)
+}
+
+function ScreenLoading() {
+  return (
+    <div className="grid min-h-[50vh] place-items-center text-ink-soft">
+      <div className="animate-pulse">
+        <Logo size={44} />
+      </div>
+    </div>
+  )
+}
+
 import { initials } from './utils/format'
-import { REPORTS, type ReportKind } from './utils/reports'
 
 const NAV = [
   { path: 'income', label: 'הכנסות', icon: 'chart', active: 'text-mint' },
@@ -24,6 +59,8 @@ const NAV = [
   { path: 'expenses', label: 'הוצאות', icon: 'wallet', active: 'text-orange' },
   { path: 'sales', label: 'מכירות', icon: 'receipt', active: 'text-indigo' },
 ]
+
+const REPORT_KINDS = ['income', 'expenses', 'pnl', 'vat', 'advances', 'cashbook', 'sequence']
 
 /** Old addresses from before the sections existed, so saved links keep working. */
 const LEGACY: Record<string, string> = {
@@ -57,7 +94,16 @@ export default function App() {
     if (wantsNew) setNewOpen(true)
   }, [wantsNew])
 
-  if (!data.business.name) return <Settings onboarding />
+  useEffect(() => {
+    preloadScreens()
+  }, [])
+
+  if (!data.business.name)
+    return (
+      <Suspense fallback={<ScreenLoading />}>
+        <Settings onboarding />
+      </Suspense>
+    )
   if (legacy) return null
 
   const openNew = () => setNewOpen(true)
@@ -89,7 +135,7 @@ export default function App() {
       screen = <CustomerPage id={id} onNewDoc={openNew} />
       break
     case 'report':
-      screen = <ReportDetail kind={REPORTS.some((r) => r.kind === id) ? (id as ReportKind) : 'income'} month={query.get('m') ?? undefined} />
+      screen = <ReportDetail kind={REPORT_KINDS.includes(id ?? '') ? (id as never) : 'income'} month={query.get('m') ?? undefined} />
       shell = false
       break
     case 'settings':
@@ -131,7 +177,7 @@ export default function App() {
         </header>
       )}
 
-      {screen}
+      <Suspense fallback={<ScreenLoading />}>{screen}</Suspense>
 
       {shell && (
         <nav className="no-print fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-lg items-center border-t border-line bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">

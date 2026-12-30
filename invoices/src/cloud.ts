@@ -1,25 +1,6 @@
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  getDocsFromCache,
-  addDoc,
-  clearIndexedDbPersistence,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  terminate,
-  where,
-  type QuerySnapshot,
-  setDoc,
-  writeBatch,
-  type DocumentData,
-} from 'firebase/firestore'
+import type { DocumentData, QuerySnapshot } from 'firebase/firestore'
 import { useEffect, useRef, useState } from 'react'
-import { db } from './firebase'
+import { loadFirestore } from './firebase'
 import type { AppData, Business, Expense } from './types'
 import { getFile, putFile } from './utils/fileStore'
 
@@ -53,8 +34,13 @@ const PREFIX = { expense: LISTS.expense.prefix }
 
 let currentUid: string | null = null
 
-const entityCol = (uid: string) => collection(db, 'users', uid, 'pinkas')
-const fileRef = (uid: string, id: string) => doc(db, 'users', uid, 'pinkas_files', id)
+// Firestore loads in the background (see firebase.ts). Every call below waits for it with
+// `await fs()`; sync code that runs only after the first cloud read can use `F` directly.
+let F: Awaited<ReturnType<typeof loadFirestore>> | null = null
+const fs = () => loadFirestore().then((m) => (F = m))
+
+const entityCol = (uid: string) => F!.collection(F!.db, 'users', uid, 'pinkas')
+const fileRef = (uid: string, id: string) => F!.doc(F!.db, 'users', uid, 'pinkas_files', id)
 
 /** JSON with sorted keys, so the same object always compares equal after a Firestore round-trip. */
 export function stableStringify(v: unknown): string {
@@ -95,9 +81,11 @@ export function applyEntity(data: AppData, key: string, entity: Entity | null): 
  * First sign-in on a device: everything in the cloud wins, and anything that only
  * exists locally (e.g. made before signing in) is kept and will be uploaded.
  */
-export function mergeInitial(local: AppData, remote: Map<string, Entity>): AppData {
+export function mergeInitial(local: AppData, remote: Map<string, Entity>, keepLocal: Set<string> = new Set()): AppData {
   let merged = local
   for (const [key, entity] of remote) {
+    // Changed on this device while the cloud was still loading: the newer local version stays (and is uploaded).
+    if (keepLocal.has(key)) continue
     if (key === 'business' && !(entity.data as Business).name) continue
     merged = applyEntity(merged, key, entity)
   }
@@ -123,15 +111,17 @@ async function blobToBase64(blob: Blob): Promise<string> {
 }
 
 async function uploadFile(uid: string, id: string) {
+  await fs()
   const blob = await getFile(id)
   if (!blob || blob.size > MAX_FILE_BYTES) return
-  await setDoc(fileRef(uid, id), { type: blob.type, data: await blobToBase64(blob) })
+  await F!.setDoc(fileRef(uid, id), { type: blob.type, data: await blobToBase64(blob) })
 }
 
 /** Fetches an expense file stored in the cloud (e.g. photographed on another device) into the local cache. */
 export async function fetchCloudFile(id: string): Promise<Blob | undefined> {
+  await fs()
   if (!currentUid) return undefined
-  const snap = await getDoc(fileRef(currentUid, id))
+  const snap = await F!.getDoc(fileRef(currentUid, id))
   if (!snap.exists()) return undefined
   const { type, data } = snap.data() as { type: string; data: string }
   const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -154,6 +144,10 @@ export function useCloudSync(uid: string, data: AppData, setData: (fn: (p: AppDa
   const pending = useRef(0)
   // Set before a reset/restore: the data swap must not delete receipt files the archive still needs.
   const keepFiles = useRef(false)
+  // What was on the device when the app opened. The app is usable right away from it; anything
+  // changed before the first cloud read arrives is kept over the cloud copy.
+  const atOpen = useRef<Map<string, string> | null>(null)
+  if (atOpen.current === null) atOpen.current = new Map([...toEntities(data)].map(([k, v]) => [k, stableStringify(v.data)]))
 
   useEffect(() => {
     currentUid = uid
@@ -163,9 +157,10 @@ export function useCloudSync(uid: string, data: AppData, setData: (fn: (p: AppDa
     // after a few seconds start from what's on the device; the live listener below
     // brings in the cloud data whenever it arrives.
     const timeout = new Promise<null>((res) => setTimeout(() => res(null), INITIAL_LOAD_TIMEOUT_MS))
-    Promise.race([getDocs(entityCol(uid)), timeout])
+    fs()
+      .then(() => Promise.race([F!.getDocs(entityCol(uid)), timeout]))
       .then((snap): Promise<QuerySnapshot | null> | QuerySnapshot =>
-        snap ?? getDocsFromCache(entityCol(uid)).catch(() => null),
+        snap ?? F!.getDocsFromCache(entityCol(uid)).catch(() => null),
       )
       .then((snap) => {
         if (cancelled) return
@@ -173,11 +168,15 @@ export function useCloudSync(uid: string, data: AppData, setData: (fn: (p: AppDa
         snap?.forEach((d) => remote.set(d.id, d.data() as Entity))
         const fromServer = !!snap && !snap.metadata.fromCache
         synced.current = new Map([...remote].map(([k, v]) => [k, stableStringify(v.data)]))
-        setData((local) => mergeInitial(local, remote))
+        setData((local) => {
+          const opened = atOpen.current ?? new Map<string, string>()
+          const changed = new Set([...toEntities(local)].filter(([k, v]) => opened.get(k) !== stableStringify(v.data)).map(([k]) => k))
+          return mergeInitial(local, remote, changed)
+        })
         setReady(true)
         setSync(fromServer ? { status: 'synced', lastSyncedAt: Date.now() } : { status: 'offline' })
 
-        unsub = onSnapshot(
+        unsub = F!.onSnapshot(
           entityCol(uid),
           (live) => {
             if (!live.metadata.fromCache && pending.current === 0)
@@ -217,7 +216,9 @@ export function useCloudSync(uid: string, data: AppData, setData: (fn: (p: AppDa
 
   // Push whatever differs from what the cloud holds.
   useEffect(() => {
-    if (!ready) return
+    // F is loaded by the first cloud read, which `ready` waits for; if loading the library itself
+    // failed (offline on first use), changes stay on the device and go up after a reload.
+    if (!ready || !F) return
     const keep = keepFiles.current
     keepFiles.current = false
     const current = toEntities(data)
@@ -251,16 +252,16 @@ export function useCloudSync(uid: string, data: AppData, setData: (fn: (p: AppDa
 
     const commits: Promise<unknown>[] = []
     for (let i = 0; i < writes.length; i += 400) {
-      const batch = writeBatch(db)
+      const batch = F!.writeBatch(F!.db)
       for (const w of writes.slice(i, i + 400)) {
-        const ref = doc(entityCol(uid), w.key)
+        const ref = F!.doc(entityCol(uid), w.key)
         if (w.entity) batch.set(ref, { ...w.entity, updatedAt: Date.now() })
         else batch.delete(ref)
       }
       commits.push(batch.commit())
     }
     for (const f of fileUploads) commits.push(uploadFile(uid, f))
-    if (!keep) for (const f of fileDeletes) commits.push(deleteDoc(fileRef(uid, f)))
+    if (!keep) for (const f of fileDeletes) commits.push(F!.deleteDoc(fileRef(uid, f)))
 
     pending.current++
     setSync((s) => ({ ...s, status: navigator.onLine ? 'saving' : 'offline' }))
@@ -303,7 +304,7 @@ export interface ArchiveInfo {
   counts: { docs: number; customers: number; expenses: number }
 }
 
-const archiveCol = (uid: string) => collection(db, 'users', uid, 'pinkas_archive')
+const archiveCol = (uid: string) => F!.collection(F!.db, 'users', uid, 'pinkas_archive')
 
 function requireUid(): string {
   if (!currentUid) throw new Error('not signed in')
@@ -316,12 +317,13 @@ function confirmed<T>(p: Promise<T>, ms = 30_000): Promise<T> {
 }
 
 export async function createArchive(data: AppData): Promise<ArchiveInfo> {
+  await fs()
   const uid = requireUid()
   const json = JSON.stringify(data)
   const id = `a${Date.now()}`
   const chunks = Math.max(1, Math.ceil(json.length / CHUNK_CHARS))
   for (let i = 0; i < chunks; i++) {
-    await confirmed(setDoc(doc(archiveCol(uid), `${id}_${i}`), { kind: 'part', archiveId: id, index: i, part: json.slice(i * CHUNK_CHARS, (i + 1) * CHUNK_CHARS) }))
+    await confirmed(F!.setDoc(F!.doc(archiveCol(uid), `${id}_${i}`), { kind: 'part', archiveId: id, index: i, part: json.slice(i * CHUNK_CHARS, (i + 1) * CHUNK_CHARS) }))
   }
   const now = Date.now()
   const info: ArchiveInfo = {
@@ -332,21 +334,23 @@ export async function createArchive(data: AppData): Promise<ArchiveInfo> {
     counts: { docs: data.docs.filter((d) => d.status === 'issued').length, customers: data.customers.length, expenses: data.expenses.length },
   }
   // The summary goes last, so a half-written archive is never listed.
-  await confirmed(setDoc(doc(archiveCol(uid), id), { kind: 'meta', ...info }))
+  await confirmed(F!.setDoc(F!.doc(archiveCol(uid), id), { kind: 'meta', ...info }))
   return info
 }
 
 export async function listArchives(): Promise<ArchiveInfo[]> {
+  await fs()
   const uid = requireUid()
-  const snap = await getDocs(query(archiveCol(uid), where('kind', '==', 'meta')))
+  const snap = await F!.getDocs(F!.query(archiveCol(uid), F!.where('kind', '==', 'meta')))
   return snap.docs.map((d) => d.data() as ArchiveInfo & { kind: string }).sort((a, b) => b.createdAt - a.createdAt)
 }
 
 export async function loadArchive(info: ArchiveInfo): Promise<AppData> {
+  await fs()
   const uid = requireUid()
   const parts: string[] = []
   for (let i = 0; i < info.chunks; i++) {
-    const snap = await getDoc(doc(archiveCol(uid), `${info.id}_${i}`))
+    const snap = await F!.getDoc(F!.doc(archiveCol(uid), `${info.id}_${i}`))
     if (!snap.exists()) throw new Error('archive incomplete')
     parts.push((snap.data() as { part: string }).part)
   }
@@ -357,11 +361,12 @@ export const fileIdsOf = (data: Pick<AppData, 'expenses'>) => new Set(data.expen
 
 /** Deletes an archive, and the receipt files only it still referred to. */
 export async function deleteArchive(info: ArchiveInfo, stillUsed: Set<string>): Promise<void> {
+  await fs()
   const uid = requireUid()
   const archived = await loadArchive(info).catch(() => null)
-  if (archived) for (const f of fileIdsOf(archived)) if (!stillUsed.has(f)) await deleteDoc(fileRef(uid, f)).catch(() => {})
-  for (let i = 0; i < info.chunks; i++) await deleteDoc(doc(archiveCol(uid), `${info.id}_${i}`)).catch(() => {})
-  await deleteDoc(doc(archiveCol(uid), info.id))
+  if (archived) for (const f of fileIdsOf(archived)) if (!stillUsed.has(f)) await F!.deleteDoc(fileRef(uid, f)).catch(() => {})
+  for (let i = 0; i < info.chunks; i++) await F!.deleteDoc(F!.doc(archiveCol(uid), `${info.id}_${i}`)).catch(() => {})
+  await F!.deleteDoc(F!.doc(archiveCol(uid), info.id))
 }
 
 /** Removes archives older than 30 days. Files still used now or by a newer archive are kept. */
@@ -408,20 +413,22 @@ function deviceName(): string {
   return `${browser} · ${os}`
 }
 
-const logCol = (uid: string) => collection(db, 'users', uid, 'pinkas_log')
+const logCol = (uid: string) => F!.collection(F!.db, 'users', uid, 'pinkas_log')
 
 /** Best-effort: a log write must never block or break the action itself. */
 export function logSecurityEvent(type: SecurityEventType, detail?: string): Promise<void> {
   if (!currentUid) return Promise.resolve()
   const event: SecurityEvent = { type, at: Date.now(), device: deviceName(), ...(detail ? { detail: detail.slice(0, 200) } : {}) }
-  return confirmed(addDoc(logCol(currentUid), event), 8000)
+  const uid = currentUid
+  return fs().then(() => confirmed(F!.addDoc(logCol(uid), event), 8000))
     .then(() => undefined)
     .catch(() => undefined)
 }
 
 export async function recentSecurityEvents(n = 20): Promise<SecurityEvent[]> {
+  await fs()
   const uid = requireUid()
-  const snap = await getDocs(query(logCol(uid), orderBy('at', 'desc'), limit(n)))
+  const snap = await F!.getDocs(F!.query(logCol(uid), F!.orderBy('at', 'desc'), F!.limit(n)))
   return snap.docs.map((d) => d.data() as SecurityEvent)
 }
 
@@ -430,6 +437,7 @@ export async function recentSecurityEvents(n = 20): Promise<SecurityEvent[]> {
  * database cache). Everything stays in the cloud. Reload the page afterwards.
  */
 export async function clearDeviceData(uid: string): Promise<void> {
+  await fs()
   try {
     localStorage.removeItem(`pinkas:v1:${uid}`)
   } catch {
@@ -439,6 +447,6 @@ export async function clearDeviceData(uid: string): Promise<void> {
     const req = indexedDB.deleteDatabase('pinkas-files')
     req.onsuccess = req.onerror = req.onblocked = () => resolve()
   })
-  await terminate(db).catch(() => {})
-  await clearIndexedDbPersistence(db).catch(() => {})
+  await F!.terminate(F!.db).catch(() => {})
+  await F!.clearIndexedDbPersistence(F!.db).catch(() => {})
 }
