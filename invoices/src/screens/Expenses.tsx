@@ -2,22 +2,25 @@ import { useMemo, useRef, useState } from 'react'
 import { Button, Card, EmptyState, Field, Icon, NumberInput, Sheet, Toggle, UnderlineTabs, inputCls } from '../components/ui'
 import { replace } from '../router'
 import { useStore } from '../store'
-import type { Expense, ExpenseType, Supplier } from '../types'
+import type { Expense, ExpenseType, OrderCostType, Supplier } from '../types'
 import { EXPENSE_CATEGORIES, expenseCategories, isApproved, isPending } from '../utils/docs'
 import { compressImage, deleteFile, enhanceScan, putFile, useFileUrl } from '../utils/fileStore'
 import { fmtDate, ils, monthLabel, round2, todayISO, uid } from '../utils/format'
+import { COST_TYPE_LABELS } from '../utils/inventory'
 import { SearchBox } from './Documents'
+import { OrdersList } from './Orders'
 
-type Tab = 'pending' | 'approved' | 'types' | 'suppliers'
+type Tab = 'pending' | 'approved' | 'orders' | 'types' | 'suppliers'
 
 const TABS: { value: Tab; label: string }[] = [
   { value: 'pending', label: 'הוצאות לאישור' },
   { value: 'approved', label: 'הוצאות מאושרות' },
+  { value: 'orders', label: 'הזמנות ומלאי' },
   { value: 'types', label: 'סוגי הוצאות' },
   { value: 'suppliers', label: 'ספקים' },
 ]
 
-function blankExpense(): Expense {
+export function blankExpense(): Expense {
   return { id: uid(), status: 'pending', date: todayISO(), supplier: '', description: '', category: EXPENSE_CATEGORIES[0], amount: 0, vat: 0, createdAt: new Date().toISOString() }
 }
 
@@ -40,6 +43,7 @@ export function Expenses({ tab, autoAdd }: { tab: string; autoAdd: boolean }) {
       <UnderlineTabs value={current} onChange={(v) => replace(`/expenses?tab=${v}`)} options={tabs} accent="bg-orange" />
       {current === 'pending' && <Pending onUpload={() => setPickerOpen(true)} onOpen={(e) => setEditing({ expense: e })} />}
       {current === 'approved' && <Approved onUpload={() => setPickerOpen(true)} onOpen={(e) => setEditing({ expense: e })} />}
+      {current === 'orders' && <OrdersList />}
       {current === 'types' && <Types />}
       {current === 'suppliers' && <Suppliers onOpen={(e) => setEditing({ expense: e })} />}
 
@@ -164,7 +168,7 @@ function ExpenseRow({ expense, onClick }: { expense: Expense; onClick: () => voi
   )
 }
 
-function UploadPicker({ open, onClose, onPicked }: { open: boolean; onClose: () => void; onPicked: (file?: Blob) => void }) {
+export function UploadPicker({ open, onClose, onPicked }: { open: boolean; onClose: () => void; onPicked: (file?: Blob) => void }) {
   const camera = useRef<HTMLInputElement>(null)
   const gallery = useRef<HTMLInputElement>(null)
   const files = useRef<HTMLInputElement>(null)
@@ -209,7 +213,7 @@ function UploadPicker({ open, onClose, onPicked }: { open: boolean; onClose: () 
   )
 }
 
-function ExpenseForm({ initial, newFile, onClose }: { initial: Expense; newFile?: Blob; onClose: () => void }) {
+export function ExpenseForm({ initial, newFile, onClose }: { initial: Expense; newFile?: Blob; onClose: () => void }) {
   const { data, upsertExpense, deleteExpense } = useStore()
   const exists = data.expenses.some((e) => e.id === initial.id)
   const [e, setE] = useState<Expense>(initial)
@@ -297,6 +301,37 @@ function ExpenseForm({ initial, newFile, onClose }: { initial: Expense; newFile?
         <Field label="תיאור (אופציונלי)">
           <input value={e.description} onChange={(x) => set({ description: x.target.value })} className={inputCls} />
         </Field>
+        {(data.orders.length > 0 || e.orderId) && (
+          <div className="space-y-2 rounded-2xl bg-mist p-3">
+            <Field label="שיוך להזמנה (אופציונלי)">
+              <select
+                value={e.orderId ?? ''}
+                onChange={(x) => set({ orderId: x.target.value || undefined, orderCostType: x.target.value ? e.orderCostType ?? 'goods' : undefined })}
+                className={inputCls}
+              >
+                <option value="">ללא</option>
+                {[...data.orders]
+                  .sort((a, b) => b.number - a.number)
+                  .map((o) => (
+                    <option key={o.id} value={o.id}>
+                      הזמנה {o.number} · {o.supplier || 'ספק'} · {fmtDate(o.date)}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            {e.orderId && (
+              <Field label="על מה שילמת">
+                <select value={e.orderCostType ?? 'goods'} onChange={(x) => set({ orderCostType: x.target.value as OrderCostType })} className={inputCls}>
+                  {(Object.keys(COST_TYPE_LABELS) as OrderCostType[]).map((t) => (
+                    <option key={t} value={t}>
+                      {COST_TYPE_LABELS[t]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+          </div>
+        )}
         <div className="flex gap-2 pt-2">
           {exists && (
             <Button

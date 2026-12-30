@@ -16,6 +16,7 @@ const screens = {
   expenses: () => import('./screens/Expenses'),
   income: () => import('./screens/Income'),
   ops: () => import('./screens/Ops'),
+  orders: () => import('./screens/Orders'),
   reports: () => import('./screens/Reports'),
   sales: () => import('./screens/Sales'),
   settings: () => import('./screens/Settings'),
@@ -26,6 +27,7 @@ const DocumentView = lazy(() => screens.view().then((m) => ({ default: m.Documen
 const Expenses = lazy(() => screens.expenses().then((m) => ({ default: m.Expenses })))
 const Income = lazy(() => screens.income().then((m) => ({ default: m.Income })))
 const Ops = lazy(() => screens.ops().then((m) => ({ default: m.Ops })))
+const OrderPage = lazy(() => screens.orders().then((m) => ({ default: m.OrderPage })))
 const ReportDetail = lazy(() => screens.reports().then((m) => ({ default: m.ReportDetail })))
 const Sales = lazy(() => screens.sales().then((m) => ({ default: m.Sales })))
 const Settings = lazy(() => screens.settings().then((m) => ({ default: m.Settings })))
@@ -118,6 +120,10 @@ export default function App() {
       break
     case 'expenses':
       screen = <Expenses tab={query.get('tab') ?? 'pending'} autoAdd={query.get('add') === '1'} />
+      break
+    case 'order':
+      screen = <OrderPage key={id} id={id} />
+      shell = false
       break
     case 'sales':
       screen = <Sales />

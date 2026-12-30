@@ -20,6 +20,7 @@ const data: AppData = {
   items: [],
   suppliers: [],
   expenseTypes: [],
+  orders: [],
 }
 
 describe('periods', () => {
