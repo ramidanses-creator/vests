@@ -82,6 +82,7 @@ const Ctx = createContext<Store | null>(null)
 
 export function StoreProvider({ user, children, loading }: { user: User; children: ReactNode; loading: ReactNode }) {
   const [data, setDataState] = useState<AppData>(() => load(user.uid))
+  const [hadLocalData] = useState(() => !!data.business.name)
   const dataRef = useRef(data)
   const setData = useCallback((fn: (p: AppData) => AppData) => {
     dataRef.current = fn(dataRef.current)
@@ -236,8 +237,9 @@ export function StoreProvider({ user, children, loading }: { user: User; childre
     [data, user, sync, issueDoc, setData, resetAccount, restoreArchive],
   )
 
-  // Wait for the first cloud read so a new device doesn't flash the setup screen.
-  if (!ready) return <>{loading}</>
+  // With data on the device the app opens at once and syncs in the background. Only a device
+  // with nothing saved yet waits for the first cloud read (so it doesn't flash the setup screen).
+  if (!ready && !hadLocalData) return <>{loading}</>
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>
 }
 

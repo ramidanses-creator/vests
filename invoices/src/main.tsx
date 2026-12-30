@@ -35,6 +35,11 @@ function Root() {
   )
 }
 
+// Keep the app on the device (production only — the dev server must always serve fresh code).
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => void navigator.serviceWorker.register('./sw.js').catch(() => {}))
+}
+
 if (refuseForeignFrames()) {
   installFonts()
   createRoot(document.getElementById('root')!).render(

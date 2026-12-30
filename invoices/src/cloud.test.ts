@@ -43,6 +43,13 @@ describe('sync helpers', () => {
     expect(applyEntity(withItem, 'i_x', null).items).toEqual([])
   })
 
+  it('keeps a change made on the device while the cloud was still loading', () => {
+    const remote = new Map([['c_a', { kind: 'customer' as const, data: { ...base.customers[0], name: 'ישן מהענן' } }]])
+    const local = { ...base, customers: [{ ...base.customers[0], name: 'עודכן עכשיו' }] }
+    expect(mergeInitial(local, remote, new Set(['c_a'])).customers[0].name).toBe('עודכן עכשיו')
+    expect(mergeInitial(local, remote).customers[0].name).toBe('ישן מהענן')
+  })
+
   it('removes an entity deleted on another device', () => {
     expect(applyEntity(base, 'c_a', null).customers).toEqual([])
   })
