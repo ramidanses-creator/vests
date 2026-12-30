@@ -246,6 +246,9 @@ export function Settings({ onboarding = false }: { onboarding?: boolean }) {
               <SecurityCard />
               <StorageCard />
               <ResetCard />
+              <p className="text-center text-xs text-ink-soft">
+                גרסת האפליקציה: {new Date(__BUILD_TIME__).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}
+              </p>
             </div>
           </>
         )}

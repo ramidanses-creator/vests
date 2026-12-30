@@ -7,6 +7,7 @@ import { Logo } from './components/ui.tsx'
 import { auth } from './firebase.ts'
 import { installFonts } from './fonts.ts'
 import { refuseForeignFrames } from './frameGuard.ts'
+import { registerServiceWorker } from './updates.ts'
 import { AuthScreen } from './screens/AuthScreen.tsx'
 import { StoreProvider } from './store.tsx'
 
@@ -35,10 +36,8 @@ function Root() {
   )
 }
 
-// Keep the app on the device (production only — the dev server must always serve fresh code).
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => void navigator.serviceWorker.register('./sw.js').catch(() => {}))
-}
+// Keep the app on the device, and pick up new versions (production only).
+registerServiceWorker()
 
 if (refuseForeignFrames()) {
   installFonts()
