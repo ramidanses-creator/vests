@@ -13,8 +13,9 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
-  // Firebase (Auth, Firestore) talks to *.googleapis.com; blob:/data: are local files and PDFs.
-  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com blob: data:",
+  // Firebase (Auth, Firestore) talks to *.googleapis.com; open.er-api.com gives today's dollar rate;
+  // blob:/data: are local files and PDFs.
+  "connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.firebaseapp.com https://open.er-api.com blob: data:",
   "frame-src https://*.firebaseapp.com",
   "worker-src 'self' blob:",
   "manifest-src 'self'",

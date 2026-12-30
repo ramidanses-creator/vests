@@ -301,7 +301,7 @@ export function DocumentEditor(props: Props) {
                   <ItemDescriptionInput
                     value={item.description}
                     onChange={(description) => updateItem(item.id, { description })}
-                    onPick={(c) => updateItem(item.id, { description: c.name, unitPrice: c.price, image: c.image ?? item.image })}
+                    onPick={(c) => updateItem(item.id, { description: c.name, unitPrice: c.price, image: c.image ?? item.image, itemId: c.id })}
                   />
                   {doc.items.length > 1 && (
                     <button

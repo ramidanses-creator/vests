@@ -27,7 +27,7 @@ export const DEFAULT_BUSINESS: Business = {
   incomeTaxAdvanceRate: 0,
 }
 
-const EMPTY: AppData = { business: DEFAULT_BUSINESS, customers: [], docs: [], expenses: [], items: [], suppliers: [], expenseTypes: [] }
+const EMPTY: AppData = { business: DEFAULT_BUSINESS, customers: [], docs: [], expenses: [], items: [], suppliers: [], expenseTypes: [], orders: [] }
 
 export function normalizeData(d: Partial<AppData>): AppData {
   return {
@@ -38,6 +38,7 @@ export function normalizeData(d: Partial<AppData>): AppData {
     items: d.items ?? [],
     suppliers: d.suppliers ?? [],
     expenseTypes: d.expenseTypes ?? [],
+    orders: d.orders ?? [],
   }
 }
 

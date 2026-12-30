@@ -60,6 +60,8 @@ export interface LineItem {
   unitPrice: number
   /** Small product photo (JPEG data URL), shown on the document and in its PDF. */
   image?: string
+  /** The catalog item this line was picked from — lets a sale take it out of stock. */
+  itemId?: string
 }
 
 export interface Payment {
@@ -124,6 +126,9 @@ export interface Expense {
   vat: number
   fileId?: string
   fileType?: string
+  /** Paid for a purchase order: what part of its cost (the goods, shipping, customs…). */
+  orderId?: string
+  orderCostType?: OrderCostType
   createdAt: string
 }
 
@@ -133,6 +138,41 @@ export interface CatalogItem {
   name: string
   price: number
   image?: string
+  /** Stock on hand before the app tracked orders, and what each unit cost (₪). */
+  openingQty?: number
+  openingCost?: number
+  /** Manual stock correction (+/−), e.g. after a count or a damaged unit. */
+  stockAdjustment?: number
+  /** Warn when stock falls to this many units or fewer. */
+  lowStock?: number
+  createdAt: string
+}
+
+export type OrderCurrency = 'ILS' | 'USD'
+export type OrderCostType = 'goods' | 'shipping' | 'customs' | 'other'
+
+export interface PurchaseOrderLine {
+  id: string
+  itemId: string
+  quantity: number
+  /** Price per unit in the order's currency. */
+  unitPrice: number
+  received: number
+}
+
+/** Goods ordered from a supplier: what was ordered, what arrived, and what it all cost. */
+export interface PurchaseOrder {
+  id: string
+  number: number
+  supplier: string
+  date: string
+  currency: OrderCurrency
+  /** ₪ per unit of currency until the goods payment is linked (then the real rate is used). */
+  rate: number
+  /** Set once the supplier shipped. Partly / fully arrived is worked out from the lines. */
+  shipped: boolean
+  lines: PurchaseOrderLine[]
+  notes: string
   createdAt: string
 }
 
@@ -164,6 +204,7 @@ export interface AppData {
   items: CatalogItem[]
   suppliers: Supplier[]
   expenseTypes: ExpenseType[]
+  orders: PurchaseOrder[]
 }
 
-export type ListKey = 'customers' | 'expenses' | 'items' | 'suppliers' | 'expenseTypes'
+export type ListKey = 'customers' | 'expenses' | 'items' | 'suppliers' | 'expenseTypes' | 'orders'

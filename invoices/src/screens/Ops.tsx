@@ -5,7 +5,8 @@ import { useStore } from '../store'
 import type { CatalogItem, Doc } from '../types'
 import { DOC_META } from '../utils/docs'
 import { compressImage, readAsDataUrl } from '../utils/fileStore'
-import { ils, uid } from '../utils/format'
+import { fmt, ils, uid } from '../utils/format'
+import { stockOf } from '../utils/inventory'
 import { DocList, SearchBox } from './Documents'
 import { Reports } from './Reports'
 
@@ -80,8 +81,7 @@ function Items() {
                 <span className="grid h-12 w-12 shrink-0 place-items-center overflow-hidden rounded-xl bg-lavender">
                   {i.image ? <img src={i.image} alt="" className="h-full w-full object-cover" /> : <Icon name="receipt" size={20} />}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-semibold">{i.name}</span>
-                <span className="font-semibold">{ils(i.price)}</span>
+                <ItemStock item={i} />
               </button>
             ))}
           </Card>
@@ -152,6 +152,26 @@ function ItemForm({ initial, exists, onClose, onDelete }: { initial: CatalogItem
         <Field label={`מחיר ליחידה${vatNote}`}>
           <NumberInput value={item.price} onChange={(price) => setItem({ ...item, price })} />
         </Field>
+        <details className="rounded-2xl bg-mist p-3" open={!!(item.openingQty || item.lowStock || item.stockAdjustment)}>
+          <summary className="cursor-pointer font-medium">מלאי</summary>
+          <div className="mt-3 space-y-3">
+            {exists && <StockSummary item={item} />}
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="מלאי פתיחה (יח׳)" hint="מה שהיה לפני שהתחלתם לרשום הזמנות">
+                <NumberInput value={item.openingQty ?? 0} onChange={(openingQty) => setItem({ ...item, openingQty: openingQty || undefined })} />
+              </Field>
+              <Field label="עלות ליח׳ במלאי הפתיחה (₪)">
+                <NumberInput value={item.openingCost ?? 0} onChange={(openingCost) => setItem({ ...item, openingCost: openingCost || undefined })} />
+              </Field>
+              <Field label="התראה כשנשארו (יח׳)" hint="ריק = בלי התראה">
+                <NumberInput value={item.lowStock ?? 0} onChange={(lowStock) => setItem({ ...item, lowStock: lowStock || undefined })} />
+              </Field>
+              <Field label="תיקון ידני (+/−)" hint="אחרי ספירה, פגום, מתנה…">
+                <NumberInput value={item.stockAdjustment ?? 0} onChange={(stockAdjustment) => setItem({ ...item, stockAdjustment: stockAdjustment || undefined })} />
+              </Field>
+            </div>
+          </div>
+        </details>
         <div className="flex gap-2 pt-2">
           {exists && (
             <Button
@@ -169,5 +189,48 @@ function ItemForm({ initial, exists, onClose, onDelete }: { initial: CatalogItem
         </div>
       </form>
     </Sheet>
+  )
+}
+
+/** Stock line in the items list: price, units on hand, and what's on the way. */
+function ItemStock({ item }: { item: CatalogItem }) {
+  const { data } = useStore()
+  const st = stockOf(item, data)
+  const tracked = st.received > 0 || st.inTransit > 0 || (item.openingQty ?? 0) > 0 || st.sold > 0
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="flex items-baseline justify-between gap-2">
+        <span className="truncate font-semibold">{item.name}</span>
+        <span className="shrink-0 font-semibold">{ils(item.price)}</span>
+      </span>
+      {tracked && (
+        <span className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-ink-soft">
+          <span className={st.low ? 'font-semibold text-orange' : ''}>במלאי: {fmt(st.onHand)}</span>
+          {st.inTransit > 0 && <span>בדרך: {fmt(st.inTransit)}</span>}
+          {st.avgCost > 0 && <span>עלות ליח׳: {ils(st.avgCost)}</span>}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function StockSummary({ item }: { item: CatalogItem }) {
+  const { data } = useStore()
+  const st = stockOf(item, data)
+  return (
+    <div className="grid grid-cols-3 gap-2 text-center text-sm">
+      <div className={`rounded-xl p-2 ${st.low ? 'bg-peach' : 'bg-white'}`}>
+        <p className="text-xs text-ink-soft">במלאי</p>
+        <p className="font-semibold">{fmt(st.onHand)}</p>
+      </div>
+      <div className="rounded-xl bg-white p-2">
+        <p className="text-xs text-ink-soft">בדרך</p>
+        <p className="font-semibold">{fmt(st.inTransit)}</p>
+      </div>
+      <div className="rounded-xl bg-white p-2">
+        <p className="text-xs text-ink-soft">עלות ממוצעת</p>
+        <p className="font-semibold">{st.avgCost ? ils(st.avgCost) : '—'}</p>
+      </div>
+    </div>
   )
 }

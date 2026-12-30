@@ -3,7 +3,8 @@ import { Card, EmptyState } from '../components/ui'
 import { go } from '../router'
 import { useStore } from '../store'
 import { incomeOf } from '../utils/docs'
-import { HEBREW_MONTHS, ils, round2, shiftMonth, todayISO } from '../utils/format'
+import { HEBREW_MONTHS, fmt, ils, round2, shiftMonth, todayISO } from '../utils/format'
+import { productProfits, stockOf } from '../utils/inventory'
 
 /** Sales overview: income by month, best customers and best-selling items over the last 12 months. */
 export function Sales() {
@@ -58,8 +59,10 @@ export function Sales() {
 
   if (stats.count === 0)
     return (
-      <div className="pb-36">
+      <div className="space-y-4 px-4 pb-36 pt-4">
         <EmptyState icon="chart" title="סקירת המכירות שלך" text="אחרי שתפיק חשבוניות או קבלות, תראה כאן את המכירות לפי חודש, את הלקוחות המובילים ואת המוצרים הנמכרים." />
+        {/* An exempt business may have deal invoices (goods out) before any receipt — still show profit and stock. */}
+        <ProductProfitCard from={from} />
       </div>
     )
 
@@ -117,6 +120,8 @@ export function Sales() {
         ))}
       </Card>
 
+      <ProductProfitCard from={from} />
+
       {stats.items.length > 0 && (
         <Card>
           <h2 className="mb-2 text-lg font-bold">מוצרים נמכרים</h2>
@@ -131,5 +136,50 @@ export function Sales() {
         </Card>
       )}
     </div>
+  )
+}
+
+/** Profit per product against its landed cost (goods + customs), and what the stock on hand is worth. */
+function ProductProfitCard({ from }: { from: string }) {
+  const { data } = useStore()
+  const rows = useMemo(() => productProfits(data, from, todayISO()), [data, from])
+  const stockValue = useMemo(
+    () =>
+      round2(
+        data.items.reduce((s, i) => {
+          const st = stockOf(i, data)
+          return s + Math.max(0, st.onHand) * st.avgCost
+        }, 0),
+      ),
+    [data],
+  )
+  const withCost = rows.filter((r) => r.cost > 0)
+  if (!withCost.length && !stockValue) return null
+  const vatNote = data.business.type === 'exempt' ? '' : ' · לפני מע״מ'
+  return (
+    <Card>
+      <h2 className="text-lg font-bold">רווח לפי מוצר</h2>
+      <p className="mb-2 text-xs text-ink-soft">12 חודשים אחרונים · מחיר המכירה מול העלות ליחידה (סחורה + מכס, בלי משלוח){vatNote}</p>
+      {withCost.map((r) => (
+        <div key={r.item.id} className="flex items-center gap-3 border-b border-line/60 py-2 text-sm last:border-0">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{r.item.name}</span>
+            <span className="block text-xs text-ink-soft">
+              {fmt(r.qty)} יח׳ · מכירות {ils(r.revenue)} · עלות {ils(r.cost)}
+            </span>
+          </span>
+          <span className="shrink-0 text-left">
+            <span className={`block font-semibold ${r.profit < 0 ? 'text-orange' : 'text-mint'}`}>{ils(r.profit)}</span>
+            <span className="block text-xs text-ink-soft">{fmt(r.margin)}%</span>
+          </span>
+        </div>
+      ))}
+      {stockValue > 0 && (
+        <div className="mt-2 flex items-baseline justify-between rounded-xl bg-mist px-3 py-2">
+          <span className="text-sm">שווי המלאי שיש כרגע</span>
+          <span className="font-semibold">{ils(stockValue)}</span>
+        </div>
+      )}
+    </Card>
   )
 }

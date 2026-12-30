@@ -53,5 +53,6 @@ export function sanitizeBackup(raw: unknown): Partial<AppData> {
     items: list('items') as unknown as AppData['items'],
     suppliers: list('suppliers') as unknown as AppData['suppliers'],
     expenseTypes: list('expenseTypes') as unknown as AppData['expenseTypes'],
+    orders: list('orders') as unknown as AppData['orders'],
   }
 }

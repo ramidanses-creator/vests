@@ -20,6 +20,7 @@ const LISTS = {
   item: { prefix: 'i_', list: 'items' },
   supplier: { prefix: 's_', list: 'suppliers' },
   expenseType: { prefix: 't_', list: 'expenseTypes' },
+  order: { prefix: 'o_', list: 'orders' },
 } as const
 
 type ListKind = keyof typeof LISTS

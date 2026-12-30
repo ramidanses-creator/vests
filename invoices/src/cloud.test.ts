@@ -13,6 +13,7 @@ const base: AppData = {
   items: [],
   suppliers: [],
   expenseTypes: [],
+  orders: [],
 }
 
 describe('stableStringify', () => {
